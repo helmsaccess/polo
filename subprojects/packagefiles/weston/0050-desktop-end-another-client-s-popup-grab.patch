@@ -1,0 +1,25 @@
+--- a/libweston/desktop/seat.c
++++ b/libweston/desktop/seat.c
+@@ -439,9 +439,6 @@
+ 				     struct weston_desktop_surface *parent,
+ 				     struct wl_client *client, uint32_t serial)
+ {
+-	assert(seat == NULL || seat->popup_grab.client == NULL ||
+-	       seat->popup_grab.client == client);
+-
+ 	struct weston_seat *wseat = seat != NULL ? seat->seat : NULL;
+ 	/* weston_seat_get_* functions can properly handle a NULL wseat */
+ 	struct weston_keyboard *keyboard = weston_seat_get_keyboard(wseat);
+@@ -466,6 +463,12 @@
+ 		return false;
+ 	}
+ 
++	/* Another client holds the grab, as it can for a popup without a
++	 * parent, which is not checked against the topmost popup: that
++	 * client's popups close, as for a press outside them. */
++	if (seat->popup_grab.client != NULL && seat->popup_grab.client != client)
++		weston_desktop_seat_popup_grab_end(seat);
++
+ 	wl_list_for_each(tool, &wseat->tablet_tool_list, link) {
+ 		if (tool->grab->interface != &weston_desktop_seat_tablet_tool_popup_grab_interface) {
+ 			struct weston_tablet_tool_grab *grab = zalloc(sizeof(*grab));
