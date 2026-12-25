@@ -1,0 +1,32 @@
+--- a/include/libweston/libweston.h
++++ b/include/libweston/libweston.h
+@@ -1325,6 +1325,10 @@
+ 	struct xkb_keymap *pending_keymap;
+ 
+ 	struct wl_list timestamps_list;
++
++	/* Set by a grab's key handler: the key it handles now leaves the XKB
++	 * state and the modifiers sent to clients as they are. */
++	bool skip_key_state_update;
+ };
+ 
+ struct weston_seat {
+--- a/libweston/input.c
++++ b/libweston/input.c
+@@ -2796,13 +2796,15 @@
+ 		grab = keyboard->grab;
+ 	}
+ 
++	keyboard->skip_key_state_update = false;
+ 	grab->interface->key(grab, key_event);
+ 
+ 	if (keyboard->pending_keymap &&
+ 	    keyboard->keys.size == 0)
+ 		update_keymap(seat);
+ 
+-	if (update_state == STATE_UPDATE_AUTOMATIC) {
++	if (update_state == STATE_UPDATE_AUTOMATIC &&
++	    !keyboard->skip_key_state_update) {
+ 		update_modifier_state(seat,
+ 				      wl_display_get_serial(compositor->wl_display),
+ 				      key,
