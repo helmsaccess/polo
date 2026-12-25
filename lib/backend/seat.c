@@ -74,6 +74,9 @@ struct _PoloBackendSeat {
 	gint64 last_press_usec;
 	guint32 consumed_keys[16];
 	int n_consumed_keys;
+	/* Keys whose press locked_reader_modifier () kept from the lock. */
+	guint32 locked_keys[4];
+	int n_locked_keys;
 	guint32 consumed_buttons[8];
 	int n_consumed_buttons;
 	/* A key Polo injects skips the server's key prefilter. */
@@ -117,6 +120,10 @@ real_modifiers(struct weston_keyboard *keyboard);
 static gboolean
 release_elsewhere(PoloBackendSeat *self, struct weston_keyboard *keyboard,
 		  const struct weston_key_event *event);
+static guint32
+base_keysym(struct weston_keyboard *keyboard, xkb_keycode_t keycode);
+static void
+forget_held_key(struct weston_keyboard *keyboard, guint32 key);
 
 static gboolean
 media_key(xkb_keysym_t sym)
@@ -141,8 +148,73 @@ media_key(xkb_keysym_t sym)
 	}
 }
 
+/* Drops the record of a key locked_reader_modifier () took, whose release
+ * did not come to filter_key (). */
+static gboolean
+forget_locked_key(PoloBackendSeat *self, guint32 key)
+{
+	for (int i = 0; i < self->n_locked_keys; i++) {
+		if (self->locked_keys[i] != key)
+			continue;
+		self->locked_keys[i] = self->locked_keys[--self->n_locked_keys];
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* The release of a key locked_reader_modifier () took, also after the
+ * unlock. */
+static gboolean
+locked_release(PoloBackendSeat *self, struct weston_keyboard *keyboard,
+	       const struct weston_key_event *event)
+{
+	if (event->key_state != WL_KEYBOARD_KEY_STATE_RELEASED ||
+	    !forget_locked_key(self, event->key))
+		return FALSE;
+	keyboard->skip_key_state_update = true;
+	return TRUE;
+}
+
+/* A screen reader's modifier pressed by reflex at the lock screen would
+ * type into the password field, and Caps Lock would lock and change the
+ * password typed next. Let the key filter keep a press of Caps Lock, Insert
+ * or KP_Insert from the lock surface, with its release and its effect on
+ * the modifier state. These keysyms are fixed here, not taken from the
+ * filter, and the event is marked locked: while locked the filter sees no
+ * other press but media keys, and must not pass this one on. */
+static gboolean
+locked_reader_modifier(PoloBackendSeat *self, struct weston_keyboard *keyboard,
+		       const struct weston_key_event *event, xkb_keysym_t sym)
+{
+	if (event->key_state == WL_KEYBOARD_KEY_STATE_RELEASED)
+		return locked_release(self, keyboard, event);
+	if (!self->key_filter || self->n_locked_keys >= 4 ||
+	    (sym != XKB_KEY_Caps_Lock && sym != XKB_KEY_Insert &&
+	     sym != XKB_KEY_KP_Insert))
+		return FALSE;
+	PoloBackendKeyEvent ev = {
+		.time_msec = (guint32)(event->base.ts.tv_sec * 1000 +
+				       event->base.ts.tv_nsec / 1000000),
+		.keycode = event->key,
+		.keysym = sym,
+		.base_keysym = base_keysym(keyboard, event->key + 8),
+		.modifiers = real_modifiers(keyboard),
+		.pressed = TRUE,
+		.locked = TRUE,
+	};
+
+	if (self->key_filter(self, &ev, self->key_filter_data) ==
+	    POLO_BACKEND_FILTER_PASS)
+		return FALSE;
+	self->locked_keys[self->n_locked_keys++] = event->key;
+	keyboard->skip_key_state_update = true;
+	forget_held_key(keyboard, event->key);
+	return TRUE;
+}
+
 /* While locked, keys go straight to the focus (a lock surface or none); only
- * media keys still reach the bindings. Enter asks to restart a dead locker. */
+ * media keys still reach the bindings, and locked_reader_modifier () may keep
+ * a screen reader's modifier back. Enter asks to restart a dead locker. */
 static gboolean
 locked_key(PoloBackendSeat *self, struct weston_keyboard_grab *grab,
 	   const struct weston_key_event *event)
@@ -162,6 +234,8 @@ locked_key(PoloBackendSeat *self, struct weston_keyboard_grab *grab,
 		polo_backend_server_emit_lock_restart(self->server);
 	if (media_key(sym))
 		return FALSE;
+	if (locked_reader_modifier(self, keyboard, event, sym))
+		return TRUE;
 	release_elsewhere(self, keyboard, event);
 	self->default_key_interface->key(grab, event);
 	return TRUE;
@@ -893,7 +967,8 @@ filter_key(struct weston_keyboard_grab *grab,
 			polo_backend_stats_input(&event->base.ts);
 		self->last_press_usec = g_get_monotonic_time();
 	}
-	if (locked_key(self, grab, event))
+	if (locked_key(self, grab, event) ||
+	    locked_release(self, keyboard, event))
 		return;
 	if (x_keyboard_grab_takes_key(self, keyboard, event) ||
 	    polo_shortcuts_takes_key(self->shortcuts,
@@ -1678,12 +1753,19 @@ polo_backend_seat_prefilter_key(const struct weston_key_event *event,
 	PoloBackendSeat *self =
 		polo_backend_server_lookup_seat(server, event->base.seat);
 
+	/* A physical press starts afresh, under any grab: an earlier record
+	 * of the key in locked_keys is stale. */
+	if (self && keyboard && !self->injecting &&
+	    event->key_state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		forget_locked_key(self, event->key);
 	if (self && keyboard && !self->injecting &&
 	    event->key_state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		key_ends_repeat(self, keyboard, event);
 		/* filter_key sees only keys of the default grab. */
-		if (keyboard->grab != &keyboard->default_grab)
+		if (keyboard->grab != &keyboard->default_grab) {
 			release_elsewhere(self, keyboard, event);
+			forget_locked_key(self, event->key);
+		}
 	}
 	if (!server->key_prefilter || !self || self->injecting || !keyboard)
 		return false;

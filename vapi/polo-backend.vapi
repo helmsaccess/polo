@@ -283,6 +283,8 @@ namespace Polo {
             public bool repeated;
             /* A taken key's release that goes elsewhere; the result is ignored. */
             public bool elsewhere;
+            /* Caps Lock, Insert or KP_Insert pressed while locked; nothing may hear it. */
+            public bool locked;
         }
 
         [CCode (cname = "PoloBackendKeyFilter", has_target = true)]

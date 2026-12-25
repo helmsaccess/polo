@@ -607,7 +607,9 @@ typedef enum {
  * client repeats it). elsewhere marks the release of a key whose press the
  * key filter took, when a popup grab or the lock takes the release or it is
  * dropped under a shortcut inhibitor or an X keyboard grab; the filter's
- * result is then ignored.
+ * result is then ignored. locked marks a press of Caps Lock, Insert or
+ * KP_Insert while the session is locked: the filter may keep it from the
+ * lock surface, but must not pass it on.
  */
 typedef struct {
 	guint32 time_msec;
@@ -618,6 +620,7 @@ typedef struct {
 	gboolean pressed;
 	gboolean repeated;
 	gboolean elsewhere;
+	gboolean locked;
 } PoloBackendKeyEvent;
 
 /* A filter that consumes a press gets its release consumed too. */
