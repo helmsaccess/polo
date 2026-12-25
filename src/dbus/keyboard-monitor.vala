@@ -227,7 +227,10 @@ namespace Polo.Dbus {
                 keystrokes.get_child_value (i).get ("(uu)", out keysym, out mask);
                 client.keystrokes += new Keystroke () { keysym = keysym, modifiers = mask };
             }
-            client.held_modifier = 0;
+            /* Orca 52 sends new grabs when it changes mode, often while its modifier is still held. */
+            if (!has (client.modifiers, client.held_modifier)) {
+                client.held_modifier = 0;
+            }
         }
 
         /* ---- Keys -------------------------------------------------------- */

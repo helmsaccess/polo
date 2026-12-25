@@ -476,6 +476,21 @@ main(int argc, char **argv)
 	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_h, 'h', KEY_H + 8);
 	wait_logged(h, &r, line);
 
+	/* New grabs that keep the held modifier keep it held. */
+	harness_key(h, KEY_INSERT, true);
+	before = count_logged(&r, "keygrabs ok");
+	snprintf(line, sizeof line, "keygrabs %d,%d %d:0\n", XK_Insert,
+		 XK_Caps_Lock, XK_F12);
+	tell(&r, line);
+	wait_count(h, &r, "keygrabs ok", before + 1);
+	window_got(h, 0);
+	tap(h, KEY_H);
+	CHECK(!window_got(h, KEY_H),
+	      "a key pressed with the reader's modifier reached the window "
+	      "after new grabs");
+	harness_key(h, KEY_INSERT, false);
+	pause_ms(h, 50);
+
 	pause_ms(h, 600);
 	tap(h, KEY_INSERT);
 	CHECK(!window_got(h, KEY_INSERT),
