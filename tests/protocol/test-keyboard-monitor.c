@@ -39,6 +39,7 @@
 #define XK_Caps_Lock 0xffe5
 #define XK_F11 0xffc8
 #define XK_F12 0xffc9
+#define XK_Escape 0xff1b
 
 /* XKB's Lock modifier in wl_keyboard.modifiers */
 #define LOCK_MASK 0x2
@@ -563,6 +564,42 @@ main(int argc, char **argv)
 	wait_logged(h, &r, "ungrab ok");
 	tap(h, KEY_C);
 	CHECK(window_got(h, KEY_C), "after ungrab the window got no key");
+
+	/* Learn mode: Orca grabs the keyboard on Insert+H, and the user lets
+	 * go of Insert while the grab is on. */
+	harness_key(h, KEY_INSERT, true);
+	tap(h, KEY_H);
+	tell(&r, "grab\n");
+	wait_count(h, &r, "grab ok", 2);
+	harness_key(h, KEY_INSERT, false);
+	tap(h, KEY_ESC);
+	CHECK(!window_got(h, KEY_ESC),
+	      "a full grab let Escape reach the window");
+	snprintf(line, sizeof line, "key 0 0 %d 27 %d", XK_Escape, KEY_ESC + 8);
+	wait_logged(h, &r, line);
+	tell(&r, "ungrab\n");
+	wait_count(h, &r, "ungrab ok", 2);
+	window_got(h, 0);
+	harness_key(h, KEY_D, true);
+	CHECK(h->last_key == KEY_D && h->last_key_pressed,
+	      "after learn mode the window got no key until a lone Insert");
+	harness_key(h, KEY_D, false);
+
+	/* A lone Insert under a full grab is not the first half of a double
+	 * press after it. */
+	pause_ms(h, 600);
+	tell(&r, "grab\n");
+	wait_count(h, &r, "grab ok", 3);
+	tap(h, KEY_INSERT);
+	tell(&r, "ungrab\n");
+	wait_count(h, &r, "ungrab ok", 3);
+	harness_key(h, KEY_INSERT, true);
+	window_got(h, 0);
+	tap(h, KEY_H);
+	CHECK(!window_got(h, KEY_H),
+	      "an Insert after a full grab counted as a double press");
+	harness_key(h, KEY_INSERT, false);
+	pause_ms(h, 50);
 
 	stop_reader(&r);
 	pause_ms(h, 300);
