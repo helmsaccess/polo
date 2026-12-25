@@ -1,0 +1,104 @@
+--- a/include/libweston/desktop.h
++++ b/include/libweston/desktop.h
+@@ -237,6 +237,10 @@
+ 				     void *user_data);
+ 
+ 
++void
++weston_desktop_seat_permit_popup_grab(struct weston_seat *seat,
++				      struct wl_client *client);
++
+ bool
+ weston_desktop_window_menu_supported(struct weston_desktop *desktop);
+ bool
+--- a/libweston/desktop/seat.c
++++ b/libweston/desktop/seat.c
+@@ -52,6 +52,8 @@
+ 		struct wl_listener grab_surface_destroy_listener;
+ 		struct weston_surface *restore_focus;
+ 		struct wl_listener restore_focus_destroy_listener;
++		struct wl_client *permitted_client;
++		struct wl_listener permitted_client_destroy_listener;
+ 	} popup_grab;
+ };
+ 
+@@ -331,6 +333,25 @@
+ 	weston_desktop_seat_popup_grab_tablet_tool_cancel,
+ };
+ 
++static void
++popup_grab_clear_permitted_client(struct weston_desktop_seat *seat)
++{
++	if (seat->popup_grab.permitted_client == NULL)
++		return;
++	wl_list_remove(&seat->popup_grab.permitted_client_destroy_listener.link);
++	seat->popup_grab.permitted_client = NULL;
++}
++
++static void
++popup_grab_permitted_client_destroyed(struct wl_listener *listener, void *data)
++{
++	struct weston_desktop_seat *seat =
++		wl_container_of(listener, seat,
++				popup_grab.permitted_client_destroy_listener);
++
++	popup_grab_clear_permitted_client(seat);
++}
++
+ static void
+ weston_desktop_seat_destroy(struct wl_listener *listener, void *data)
+ {
+@@ -338,6 +359,7 @@
+ 		wl_container_of(listener, seat, seat_destroy_listener);
+ 
+ 	popup_grab_clear_restore_focus(seat);
++	popup_grab_clear_permitted_client(seat);
+ 	free(seat);
+ }
+ 
+@@ -434,6 +456,31 @@
+ 	weston_desktop_seat_clear_grab_surface(seat);
+ }
+ 
++/*
++ * Lets @client start its next popup grab on @seat without the serial of an
++ * input event, for a popup the compositor itself asked the client to open:
++ * a menu behind a key binding that the client never saw. The permission
++ * ends with the next popup grab that starts on @seat, whichever client
++ * starts it, and when @client is NULL or gone.
++ */
++WL_EXPORT void
++weston_desktop_seat_permit_popup_grab(struct weston_seat *wseat,
++				      struct wl_client *client)
++{
++	struct weston_desktop_seat *seat = weston_desktop_seat_from_seat(wseat);
++
++	if (seat == NULL)
++		return;
++	popup_grab_clear_permitted_client(seat);
++	if (client == NULL)
++		return;
++	seat->popup_grab.permitted_client = client;
++	seat->popup_grab.permitted_client_destroy_listener.notify =
++		popup_grab_permitted_client_destroyed;
++	wl_client_add_destroy_listener(
++		client, &seat->popup_grab.permitted_client_destroy_listener);
++}
++
+ bool
+ weston_desktop_seat_popup_grab_start(struct weston_desktop_seat *seat,
+ 				     struct weston_desktop_surface *parent,
+@@ -459,9 +506,12 @@
+ 	if ((keyboard == NULL || keyboard->grab_serial != serial) &&
+ 	    (pointer == NULL || pointer->grab_serial != serial) &&
+ 	    (touch == NULL || touch->grab_serial != serial) &&
+-	    !tool_found) {
++	    !tool_found &&
++	    (seat == NULL || client == NULL ||
++	     seat->popup_grab.permitted_client != client)) {
+ 		return false;
+ 	}
++	popup_grab_clear_permitted_client(seat);
+ 
+ 	/* Another client holds the grab, as it can for a popup without a
+ 	 * parent, which is not checked against the topmost popup: that

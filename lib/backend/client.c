@@ -224,6 +224,13 @@ polo_backend_client_destroy(PoloBackendClient *self)
 	g_signal_emit(self, signals[SIGNAL_DESTROYED], 0);
 }
 
+struct wl_client *
+polo_backend_client_get_wl_client(PoloBackendClient *client)
+{
+	g_return_val_if_fail(POLO_BACKEND_IS_CLIENT(client), NULL);
+	return client->client;
+}
+
 int
 polo_backend_client_get_pid(PoloBackendClient *client)
 {

@@ -829,6 +829,17 @@ void
 polo_backend_seat_set_keyboard_focus(PoloBackendSeat *seat,
 				     PoloBackendView *view);
 
+/*
+ * Let @client start its next popup grab without the serial of an input
+ * event: Polo asked it for a menu after a key binding the client never
+ * saw. NULL takes the permission back; it also ends with the next popup
+ * grab that starts on @seat, whoever starts it, and when @client
+ * disconnects.
+ */
+void
+polo_backend_seat_permit_popup_grab(PoloBackendSeat *seat,
+				    PoloBackendClient *client);
+
 void
 polo_backend_seat_set_button_filter(PoloBackendSeat *seat,
 				    PoloBackendButtonFilter filter,

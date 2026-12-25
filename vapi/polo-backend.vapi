@@ -753,6 +753,10 @@ namespace Polo {
             [CCode (cname = "polo_backend_seat_set_numlock")]
             public void set_numlock (bool locked);
 
+            /* One popup grab without an input serial; null takes it back. */
+            [CCode (cname = "polo_backend_seat_permit_popup_grab")]
+            public void permit_popup_grab (Client? client);
+
             /* null clears keyboard focus. */
             [CCode (cname = "polo_backend_seat_set_keyboard_focus")]
             public void set_keyboard_focus (View? view);

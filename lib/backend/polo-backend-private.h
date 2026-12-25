@@ -312,6 +312,10 @@ polo_backend_client_new(PoloBackendServer *server, struct wl_client *client);
 void
 polo_backend_client_destroy(PoloBackendClient *client);
 
+/* NULL once disconnected. */
+struct wl_client *
+polo_backend_client_get_wl_client(PoloBackendClient *client);
+
 /* grab.c */
 PoloBackendPointerGrab *
 polo_backend_pointer_grab_start(struct weston_pointer *pointer);

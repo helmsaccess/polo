@@ -54,4 +54,5 @@ diff_files =
   weston/0047-desktop-link-popup-parent-before-constraining.patch,
   weston/0048-drm-clean-up-after-failed-backend.patch,
   weston/0049-desktop-compare-configures-against-acked-state.patch,
-  weston/0050-desktop-end-another-client-s-popup-grab.patch
+  weston/0050-desktop-end-another-client-s-popup-grab.patch,
+  weston/0051-desktop-permit-popup-grab.patch

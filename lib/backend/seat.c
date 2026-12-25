@@ -1192,6 +1192,18 @@ polo_backend_seat_get_modifiers(PoloBackendSeat *seat)
 }
 
 void
+polo_backend_seat_permit_popup_grab(PoloBackendSeat *seat,
+				    PoloBackendClient *client)
+{
+	g_return_if_fail(POLO_BACKEND_IS_SEAT(seat));
+	if (!seat->seat)
+		return;
+	weston_desktop_seat_permit_popup_grab(
+		seat->seat,
+		client ? polo_backend_client_get_wl_client(client) : NULL);
+}
+
+void
 polo_backend_seat_set_keyboard_focus(PoloBackendSeat *seat,
 				     PoloBackendView *view)
 {
