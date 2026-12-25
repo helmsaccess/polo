@@ -283,6 +283,8 @@ namespace Polo {
             public bool repeated;
             /* A taken key's release that goes elsewhere; the result is ignored. */
             public bool elsewhere;
+            /* A key under a popup grab, or a taken one's release; a taken press keeps its release out too. */
+            public bool grabbed;
         }
 
         [CCode (cname = "PoloBackendKeyFilter", has_target = true)]

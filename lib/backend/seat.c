@@ -74,6 +74,12 @@ struct _PoloBackendSeat {
 	gint64 last_press_usec;
 	guint32 consumed_keys[16];
 	int n_consumed_keys;
+	/* Keys taken under another grab (grabbed_key ()). */
+	struct {
+		guint32 key;
+		PoloBackendFilterResult result;
+	} grabbed_keys[16];
+	int n_grabbed_keys;
 	guint32 consumed_buttons[8];
 	int n_consumed_buttons;
 	/* A key Polo injects skips the server's key prefilter. */
@@ -1119,6 +1125,7 @@ polo_backend_seat_set_key_filter(PoloBackendSeat *seat,
 	seat->key_filter_data = user_data;
 	seat->key_filter_destroy = destroy;
 	seat->n_consumed_keys = 0;
+	seat->n_grabbed_keys = 0;
 }
 
 guint32
@@ -1666,6 +1673,115 @@ polo_backend_seat_set_pointer_hidden(PoloBackendSeat *seat, gboolean hidden)
 		polo_backend_cursor_set_hidden(seat->server, pointer, hidden);
 }
 
+/* ---- Keys under other grabs ---------------------------------------------- */
+
+/* Drop @key's record from grabbed_keys; TRUE with its result if it had one. */
+static gboolean
+take_grabbed(PoloBackendSeat *self, guint32 key,
+	     PoloBackendFilterResult *result)
+{
+	int i;
+
+	for (i = 0; i < self->n_grabbed_keys; i++) {
+		if (self->grabbed_keys[i].key == key) {
+			if (result)
+				*result = self->grabbed_keys[i].result;
+			self->grabbed_keys[i] =
+				self->grabbed_keys[--self->n_grabbed_keys];
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* What notify_key () does to the modifier state for a key it never sees,
+ * which it skips for keys whose state comes as a mask (virtual keyboards). */
+static void
+update_taken_key_state(struct weston_keyboard *keyboard,
+		       const struct weston_key_event *event)
+{
+	struct weston_seat *seat = keyboard->seat;
+
+	if (!keyboard->xkb_state.state ||
+	    event->key_update_state != STATE_UPDATE_AUTOMATIC)
+		return;
+	xkb_state_update_key(keyboard->xkb_state.state, event->key + 8,
+			     event->key_state == WL_KEYBOARD_KEY_STATE_PRESSED
+				     ? XKB_KEY_DOWN
+				     : XKB_KEY_UP);
+	notify_modifiers(seat,
+			 wl_display_next_serial(seat->compositor->wl_display));
+}
+
+/* filter_key () sees only the keys of the default grab. A menu's popup
+ * grab takes the others, so ask the key filter for them here, before
+ * libweston records the key. A key the filter takes reaches no client;
+ * it changes the modifier state as under the default grab, unless the
+ * filter returned POLO_BACKEND_FILTER_CONSUME_STATE. The filter also hears
+ * the release of a key it let through. The lock, an X keyboard grab and a
+ * shortcut inhibitor keep their rules. libweston's drag grab is another
+ * such grab. A taken key skips notify_key () entirely, idle inhibition and
+ * a pending keymap update included. @reported: release_elsewhere ()
+ * already told the filter of this release. */
+static gboolean
+grabbed_key(PoloBackendSeat *self, struct weston_keyboard *keyboard,
+	    const struct weston_key_event *event, gboolean reported)
+{
+	gboolean pressed = event->key_state == WL_KEYBOARD_KEY_STATE_PRESSED;
+	xkb_keycode_t keycode = event->key + 8;
+	PoloBackendFilterResult result = POLO_BACKEND_FILTER_PASS;
+	gboolean taken = FALSE;
+
+	/* A press means any earlier record of the key is stale. */
+	if (pressed)
+		take_grabbed(self, event->key, NULL);
+	else
+		taken = take_grabbed(self, event->key, &result);
+	if (!taken &&
+	    (keyboard->grab == &keyboard->default_grab || !self->key_filter ||
+	     (!pressed && reported) ||
+	     (pressed && self->n_grabbed_keys >= 16) ||
+	     polo_backend_session_lock_active(self->server) ||
+	     (self->x_keyboard_grab &&
+	      keyboard_focus_is_xserver(self, keyboard)) ||
+	     polo_shortcuts_takes_key(self->shortcuts, FALSE)))
+		return FALSE;
+	PoloBackendKeyEvent ev = {
+		.time_msec = (guint32)(event->base.ts.tv_sec * 1000 +
+				       event->base.ts.tv_nsec / 1000000),
+		.keycode = event->key,
+		.keysym = keyboard->xkb_state.state
+			? xkb_state_key_get_one_sym(keyboard->xkb_state.state,
+						    keycode)
+			: 0,
+		.base_keysym = base_keysym(keyboard, keycode),
+		.modifiers = real_modifiers(keyboard),
+		.pressed = pressed,
+		.grabbed = TRUE,
+	};
+
+	if (!pressed) {
+		/* The release of a passed key goes on to the grab. */
+		self->key_filter(self, &ev, self->key_filter_data);
+		if (!taken)
+			return FALSE;
+		if (result != POLO_BACKEND_FILTER_CONSUME_STATE)
+			update_taken_key_state(keyboard, event);
+		return TRUE;
+	}
+	/* As in filter_key (): the record is stale. */
+	take_consumed(self, event->key);
+	result = self->key_filter(self, &ev, self->key_filter_data);
+	if (result == POLO_BACKEND_FILTER_PASS)
+		return FALSE;
+	self->grabbed_keys[self->n_grabbed_keys].key = event->key;
+	self->grabbed_keys[self->n_grabbed_keys].result = result;
+	self->n_grabbed_keys++;
+	if (result != POLO_BACKEND_FILTER_CONSUME_STATE)
+		update_taken_key_state(keyboard, event);
+	return TRUE;
+}
+
 /* ---- AccessX ------------------------------------------------------------- */
 
 bool
@@ -1677,33 +1793,42 @@ polo_backend_seat_prefilter_key(const struct weston_key_event *event,
 		weston_seat_get_keyboard(event->base.seat);
 	PoloBackendSeat *self =
 		polo_backend_server_lookup_seat(server, event->base.seat);
+	gboolean reported = FALSE;
 
 	if (self && keyboard && !self->injecting &&
 	    event->key_state == WL_KEYBOARD_KEY_STATE_RELEASED) {
 		key_ends_repeat(self, keyboard, event);
 		/* filter_key sees only keys of the default grab. */
 		if (keyboard->grab != &keyboard->default_grab)
-			release_elsewhere(self, keyboard, event);
+			reported = release_elsewhere(self, keyboard, event);
 	}
-	if (!server->key_prefilter || !self || self->injecting || !keyboard)
+	if (!self || !keyboard)
 		return false;
+	/* AccessX first: a key it holds back has not happened yet, and the
+	 * keys it lets through later come back injected. */
+	if (server->key_prefilter && !self->injecting) {
+		xkb_keycode_t keycode = event->key + 8;
+		PoloBackendKeyEvent ev = {
+			.time_msec =
+				(guint32)(event->base.ts.tv_sec * 1000 +
+					  event->base.ts.tv_nsec / 1000000),
+			.keycode = event->key,
+			.keysym = keyboard->xkb_state.state
+				? xkb_state_key_get_one_sym(
+					  keyboard->xkb_state.state, keycode)
+				: 0,
+			.base_keysym = base_keysym(keyboard, keycode),
+			.modifiers = real_modifiers(keyboard),
+			.pressed = event->key_state ==
+				WL_KEYBOARD_KEY_STATE_PRESSED,
+		};
 
-	xkb_keycode_t keycode = event->key + 8;
-	PoloBackendKeyEvent ev = {
-		.time_msec = (guint32)(event->base.ts.tv_sec * 1000 +
-				       event->base.ts.tv_nsec / 1000000),
-		.keycode = event->key,
-		.keysym = keyboard->xkb_state.state
-			? xkb_state_key_get_one_sym(keyboard->xkb_state.state,
-						    keycode)
-			: 0,
-		.base_keysym = base_keysym(keyboard, keycode),
-		.modifiers = real_modifiers(keyboard),
-		.pressed = event->key_state == WL_KEYBOARD_KEY_STATE_PRESSED,
-	};
-
-	return server->key_prefilter(self, &ev, server->key_prefilter_data) ==
-		POLO_BACKEND_FILTER_CONSUME;
+		if (server->key_prefilter(self, &ev,
+					  server->key_prefilter_data) ==
+		    POLO_BACKEND_FILTER_CONSUME)
+			return true;
+	}
+	return grabbed_key(self, keyboard, event, reported);
 }
 
 void
