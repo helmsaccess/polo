@@ -21,6 +21,7 @@
 
 #include "harness.h"
 
+#define LAYER_BACKGROUND 0
 #define LAYER_BOTTOM 1
 #define LAYER_TOP 2
 #define LAYER_OVERLAY 3
@@ -590,6 +591,80 @@ test_on_demand_returns_to_previous_surface(struct harness *h)
 	      "the desktop took the keyboard back from the clicked window");
 
 	layer_surface_destroy(desk);
+	harness_window_destroy(w);
+}
+
+/* A panel that takes the keyboard on demand gets it from Ctrl+Alt+Tab
+ * only: not when it maps and not from a click, like Marco's docks. */
+static void
+test_panel_leaves_keyboard(struct harness *h)
+{
+	struct harness_window *w = harness_window_create(h, 400, 300, "typing");
+	struct layer_surface *panel, *other, *desk, *transient;
+	const struct harness_window_info *info;
+
+	CHECK(h->keyboard_focus == w->surface, "window not focused");
+	panel = layer_surface_create(h, "panel", LAYER_TOP, NULL,
+				     ANCHOR_TOP | ANCHOR_LEFT, -1, -1, -1, -1,
+				     -1, -1, KBD_ON_DEMAND, 200, 30);
+	harness_roundtrip(h);
+	CHECK(h->keyboard_focus == w->surface,
+	      "a panel took the keyboard on map");
+	harness_click(h, 100, 15);
+	CHECK(h->keyboard_focus == w->surface,
+	      "a click on a panel took the keyboard from the window");
+	harness_key(h, KEY_A, true);
+	harness_key(h, KEY_A, false);
+	CHECK(h->last_key_surface == w->surface,
+	      "a key after the click did not reach the window");
+
+	ctrl_alt_tab(h, false);
+	CHECK(h->keyboard_focus == panel->surface,
+	      "Ctrl+Alt+Tab did not reach the panel");
+	harness_click(h, 100, 15);
+	CHECK(h->keyboard_focus == panel->surface,
+	      "a click on the panel holding the keyboard took it away");
+	other = layer_surface_create(h, "panel", LAYER_TOP, NULL,
+				     ANCHOR_BOTTOM | ANCHOR_LEFT, -1, -1, -1,
+				     -1, -1, -1, KBD_ON_DEMAND, 200, 30);
+	harness_click(h, 100, HARNESS_OUTPUT_HEIGHT - 15);
+	CHECK(h->keyboard_focus == panel->surface,
+	      "a click on another panel took the keyboard from a panel");
+	layer_surface_destroy(other);
+	ctrl_alt_tab(h, false);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window did not get the keyboard back");
+
+	/* Nor does the click take the keyboard from the desktop: with Marco
+	 * the desktop keeps the focus. */
+	desk = layer_surface_create(
+		h, "desktop", LAYER_BACKGROUND, NULL,
+		ANCHOR_TOP | ANCHOR_BOTTOM | ANCHOR_LEFT | ANCHOR_RIGHT, -1, -1,
+		-1, -1, -1, -1, KBD_ON_DEMAND, 0, 0);
+	info = harness_window_info(w);
+	harness_click(h, info->x + info->width + 20,
+		      info->y + info->height + 20);
+	CHECK(h->keyboard_focus == desk->surface,
+	      "a click on the desktop did not give it the keyboard");
+	harness_click(h, 100, 15);
+	CHECK(h->keyboard_focus == desk->surface,
+	      "a click on a panel took the keyboard from the desktop");
+
+	/* A transient surface that holds the keyboard learns from losing it
+	 * that the press was outside, and the desktop gets it back. */
+	transient = layer_surface_create(
+		h, "transient", LAYER_TOP, NULL, ANCHOR_BOTTOM | ANCHOR_RIGHT,
+		-1, -1, -1, -1, -1, -1, KBD_ON_DEMAND, 100, 100);
+	harness_roundtrip(h);
+	CHECK(h->keyboard_focus == transient->surface,
+	      "the transient surface did not get the keyboard");
+	harness_click(h, 100, 15);
+	CHECK(h->keyboard_focus == desk->surface,
+	      "a click on a panel left the keyboard with a transient surface");
+	layer_surface_destroy(transient);
+
+	layer_surface_destroy(desk);
+	layer_surface_destroy(panel);
 	harness_window_destroy(w);
 }
 
@@ -1296,6 +1371,7 @@ main(int argc, char **argv)
 	test_oversized_panels(h);
 	test_keyboard_modes(h);
 	test_on_demand_returns_to_previous_surface(h);
+	test_panel_leaves_keyboard(h);
 	test_cycle_panels(h);
 	test_vt_switch(h);
 	test_popups(h);
