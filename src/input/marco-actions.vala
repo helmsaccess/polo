@@ -10,12 +10,14 @@
 namespace Polo.Input {
     public delegate void CommandLauncher (string command_line) throws GLib.Error;
     public delegate void ErrorDialog (string message);
+    public delegate void PanelMainMenu (Backend.Seat seat);
 
     public class MarcoActions : GLib.Object {
         private Policy.Model model;
         private MoveResize move_resize;
         private CommandLauncher? launcher;
         private ErrorDialog? error_dialog;
+        private PanelMainMenu? panel_main_menu;
         private GLib.Settings? terminal_settings;
 
         [CCode (cname = "g_dgettext", cheader_filename = "glib.h")]
@@ -45,6 +47,11 @@ namespace Polo.Input {
             bindings.register ("run-command-window-screenshot", handle_run_command);
             bindings.register ("run-command-area-screenshot", handle_run_command);
             bindings.register ("run-command-terminal", handle_run_terminal);
+            bindings.register ("panel-main-menu", (binding, seat, event) => {
+                if (panel_main_menu != null) {
+                    panel_main_menu (seat);
+                }
+            });
             bindings.register ("panel-run-dialog", (binding, seat, event) => {
                 launch ("mate-panel --run-dialog");
             });
@@ -96,6 +103,10 @@ namespace Polo.Input {
 
         public void set_error_dialog (owned ErrorDialog? dialog) {
             this.error_dialog = (owned) dialog;
+        }
+
+        public void set_panel_main_menu (owned PanelMainMenu? menu) {
+            this.panel_main_menu = (owned) menu;
         }
 
         private delegate void WindowHandler (Window window);

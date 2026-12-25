@@ -35,6 +35,7 @@ namespace Polo.Shell {
             public bool closed;
             public bool announced;
             public bool was_mapped;
+            public bool was_exclusive;
 
             public unowned Backend.View view {
                 get { return handle.get_view (); }
@@ -491,6 +492,22 @@ namespace Polo.Shell {
             return handle.get_namespace () == "panel";
         }
 
+        /* The client of process pid, if it shows a panel. */
+        public unowned Backend.Client? panel_client (int pid) {
+            foreach (var entry in entries) {
+                if (entry.handle.mapped && is_panel (entry.handle)) {
+                    unowned Backend.Client? client = entry.view.get_client ();
+                    if (client != null && client.get_pid () == pid) {
+                        return client;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /* An exclusive surface has just taken the keyboard. */
+        public signal void exclusive_focus ();
+
         private void take_focus (Entry entry) {
             if (focus_holder == null) {
                 previous_focus = model.focused;
@@ -501,10 +518,18 @@ namespace Polo.Shell {
             focus_holder = entry;
             model.focus (null);
             desktop.set_keyboard_focus (entry.view);
+            if (entry.handle.keyboard_interactivity == KBD_EXCLUSIVE) {
+                exclusive_focus ();
+            }
+        }
+
+        /* An exclusive surface or the lock screen holds the keyboard. */
+        public bool keyboard_reserved () {
+            return exclusive_view () != null || locked ();
         }
 
         public void cycle_panels (bool backward) {
-            if (exclusive_view () != null || locked ()) {
+            if (keyboard_reserved ()) {
                 return;
             }
             /* Marco's META_TAB_LIST_DOCKS: the docks, then the desktop. */
@@ -568,12 +593,17 @@ namespace Polo.Shell {
             var handle = entry.handle;
             bool just_mapped = handle.mapped && !entry.was_mapped;
             entry.was_mapped = handle.mapped;
+            bool became_exclusive = handle.keyboard_interactivity == KBD_EXCLUSIVE && !entry.was_exclusive;
+            entry.was_exclusive = handle.keyboard_interactivity == KBD_EXCLUSIVE;
             if (focus_holder == entry) {
                 bool keep = handle.mapped &&
                     (handle.keyboard_interactivity == KBD_ON_DEMAND || can_hold_exclusive (handle));
                 if (!keep) {
                     focus_holder = null;
                     hand_back_focus ();
+                } else if (became_exclusive) {
+                    /* The surface that holds the keyboard keeps it now. */
+                    exclusive_focus ();
                 }
             } else if (can_hold_exclusive (handle) && exclusive_view () == null) {
                 take_focus (entry);

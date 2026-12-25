@@ -121,6 +121,7 @@ polo_sources = files(
   'shell/bell.vala',
   'shell/sound-theme.vala',
   'shell/layer-shell.vala',
+  'shell/panel-menu.vala',
   'shell/media-key-actions.vala',
   'shell/not-responding.vala',
   'shell/rename-workspace.vala',

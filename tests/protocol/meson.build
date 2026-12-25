@@ -102,6 +102,15 @@ foreach name : ['ssd', 'frame-input', 'shade', 'frame-scale', 'output-replug', '
   )
 endforeach
 
+# The panel's main menu behind Alt+F1, on a bus of its own.
+test('panel-main-menu',
+  executable('test-panel-main-menu', 'test-panel-main-menu.c', dependencies: [harness_dep, dependency('gio-2.0')]),
+  args: [polo_exe],
+  env: protocol_test_env,
+  suite: 'protocol',
+  timeout: 60,
+)
+
 # A screen reader's keyboard monitor, on a bus of its own.
 test('keyboard-monitor', executable('test-keyboard-monitor', 'test-keyboard-monitor.c', dependencies: harness_dep),
   args: [polo_exe, files('fake-orca.py')],

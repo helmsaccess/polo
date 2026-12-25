@@ -47,6 +47,7 @@ namespace Polo.Shell {
         public Policy.ActivationTokens activation_tokens { get; private set; }
         public Input.Bindings bindings { get; private set; }
         private Input.MarcoActions actions;
+        private PanelMenu panel_menu;
         public Input.MoveResize move_resize { get; private set; }
         public Switcher switcher { get; private set; }
         public ShareChooser share_chooser { get; private set; }
@@ -73,6 +74,8 @@ namespace Polo.Shell {
                                                         settings_or_null (Input.DeviceSettings.TOUCHPAD_SCHEMA));
             server.input_device_added.connect (on_input_device_added);
             layer_shell = new LayerShell (server, model, this);
+            panel_menu = new PanelMenu (server, layer_shell);
+            actions.set_panel_main_menu ((seat) => panel_menu.show (seat));
             background = new Settings.Background (server, model, this, layer_shell);
             interface_mirror =
                 new Settings.InterfaceMirror (settings_or_null (Settings.InterfaceMirror.GENERAL_SCHEMA));
@@ -302,6 +305,8 @@ namespace Polo.Shell {
             server.input_device_added.disconnect (on_input_device_added);
             device_settings.shutdown ();
             input_devices.clear ();
+            actions.set_panel_main_menu (null);
+            panel_menu.shutdown ();
             layer_shell.shutdown ();
             foreach (var seat in seats) {
                 seat.set_button_filter (null);
