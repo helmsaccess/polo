@@ -8,7 +8,9 @@
  * then a new client source replaces the copy. Polo must survive every round
  * and a reader must get the latest text. The keeper copies one type: text
  * where the first type is of use only to the program that copied, and the
- * first type of copied files.
+ * first type of copied files. A request with an older serial than the
+ * selection's, or the same, leaves the selection alone and cancels its
+ * source.
  *
  *   test-clipboard-handover POLO
  */
@@ -28,6 +30,7 @@ static struct wl_data_device_manager *manager;
 static struct wl_data_offer *selection;
 static char contents[64], types[256];
 static bool sent;
+static struct wl_data_source *cancelled;
 
 static void
 global(void *data, struct wl_registry *registry, uint32_t name,
@@ -76,6 +79,7 @@ source_send_type(void *data, struct wl_data_source *source, const char *mime,
 static void
 source_cancelled(void *data, struct wl_data_source *source)
 {
+	cancelled = source;
 }
 
 static const struct wl_data_source_listener source_listener = {
@@ -228,6 +232,7 @@ main(int argc, char **argv)
 	static const char *const files[] = { "x-special/mate-copied-files",
 					     TEXT, "text/uri-list", NULL };
 	static const char *const image[] = { "image/png", "image/bmp", NULL };
+	struct wl_data_source *newer, *older, *same;
 	char text[32], copied[32];
 	uint32_t serial = 100;
 
@@ -260,6 +265,20 @@ main(int argc, char **argv)
 	check_kept(h, device, serial += 10, text_view, TEXT);
 	check_kept(h, device, serial += 10, files, files[0]);
 	check_kept(h, device, serial += 10, image, image[0]);
+
+	newer = offer_text(h, device, "newer", serial += 10);
+	older = offer_text(h, device, "older", serial - 5);
+	CHECK(cancelled == older,
+	      "the source of an outdated request was not cancelled");
+	same = offer_text(h, device, "same", serial);
+	CHECK(cancelled == same,
+	      "the source of a request with the same serial was not cancelled");
+	CHECK(strcmp(read_selection(h, TEXT), "newer") == 0,
+	      "an outdated request changed the selection to \"%s\"", contents);
+	wl_data_source_destroy(same);
+	wl_data_source_destroy(older);
+	wl_data_source_destroy(newer);
+	harness_roundtrip(h);
 
 	if (selection)
 		wl_data_offer_destroy(selection);
