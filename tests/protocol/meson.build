@@ -104,7 +104,7 @@ endforeach
 
 # What libweston's clipboard keeper keeps after the copying program exits.
 clipboard_keep_exe = executable('test-clipboard-keep', 'test-clipboard-keep.c', dependencies: harness_dep)
-foreach mode : ['rich-first', 'text-first', 'text-order', 'image', 'stalled-source']
+foreach mode : ['rich-first', 'text-first', 'text-order', 'image', 'stalled-source', 'stalled-reader']
   test('clipboard-keep-' + mode, clipboard_keep_exe,
     args: [polo_exe, mode],
     env: protocol_test_env,

@@ -1,0 +1,78 @@
+--- a/libweston/clipboard.c
++++ b/libweston/clipboard.c
+@@ -25,6 +25,10 @@
+ 
+ #include "config.h"
+ 
++#include <errno.h>
++#include <pthread.h>
++#include <signal.h>
++#include <stdbool.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -189,17 +193,45 @@
+ 	struct clipboard_source *source;
+ };
+ 
++/* The reader may close its end at any time. Block SIGPIPE only around the
++ * write: a process-wide SIG_IGN would be inherited by every program the
++ * compositor starts. */
++static ssize_t
++clipboard_write(int fd, const void *buffer, size_t size)
++{
++	sigset_t pipe_set, old, pending;
++	struct timespec zero = { 0, 0 };
++	bool was_pending;
++	ssize_t len;
++	int saved;
++
++	sigemptyset(&pipe_set);
++	sigaddset(&pipe_set, SIGPIPE);
++	sigpending(&pending);
++	was_pending = sigismember(&pending, SIGPIPE);
++	pthread_sigmask(SIG_BLOCK, &pipe_set, &old);
++	len = write(fd, buffer, size);
++	saved = errno;
++	if (len == -1 && saved == EPIPE && !was_pending)
++		sigtimedwait(&pipe_set, NULL, &zero);
++	pthread_sigmask(SIG_SETMASK, &old, NULL);
++	errno = saved;
++	return len;
++}
++
+ static int
+ clipboard_client_data(int fd, uint32_t mask, void *data)
+ {
+ 	struct clipboard_client *client = data;
+ 	char *p;
+ 	size_t size;
+-	int len;
++	ssize_t len;
+ 
+ 	size = client->source->contents.size;
+ 	p = client->source->contents.data;
+-	len = write(fd, p + client->offset, size - client->offset);
++	len = clipboard_write(fd, p + client->offset, size - client->offset);
++	if (len < 0 && (errno == EAGAIN || errno == EINTR))
++		return 1;
+ 	if (len > 0)
+ 		client->offset += len;
+ 
+@@ -220,11 +252,16 @@
+ 	struct clipboard_client *client;
+ 	struct wl_event_loop *loop =
+ 		wl_display_get_event_loop(seat->compositor->wl_display);
++	int flags;
+ 
+ 	client = zalloc(sizeof *client);
+ 	if (client == NULL)
+ 		return;
+ 
++	/* A reader that does not read must not stop the compositor. */
++	flags = fcntl(fd, F_GETFL);
++	if (flags != -1)
++		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+ 	client->source = source;
+ 	source->refcount++;
+ 	client->event_source =

@@ -13,6 +13,8 @@
  *   text-order      text/plain before text/plain;charset=utf-8: the
  *                   UTF-8 type is kept
  *   image           a source without a text type: its first type is kept
+ *   stalled-reader  a paste that does not read, then closes early: Polo
+ *                   keeps answering, and survives the closed pipe
  *   stalled-source  a source that never sends its data: Polo keeps
  *                   answering
  *
@@ -33,6 +35,8 @@
 #define TEXT "text/plain;charset=utf-8"
 #define RICH "GTK_TEXT_BUFFER_CONTENTS"
 #define IMAGE "image/png"
+/* Well above a pipe's buffer. */
+#define LARGE_SIZE (1024u * 1024)
 
 struct copier {
 	struct wl_display *display;
@@ -94,6 +98,24 @@ write_all(int fd, const char *bytes, size_t size)
 }
 
 static void
+write_repeated(int fd, size_t size)
+{
+	static char block[65536];
+
+	memset(block, 'x', sizeof block);
+	while (size > 0) {
+		size_t chunk = size < sizeof block ? size : sizeof block;
+		ssize_t n = write(fd, block, chunk);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return;
+		size -= n;
+	}
+}
+
+static void
 source_target(void *data, struct wl_data_source *source, const char *mime)
 {
 }
@@ -108,7 +130,9 @@ source_send(void *data, struct wl_data_source *source, const char *mime,
 		c->held_fd = fd;
 		return;
 	}
-	if (strcmp(mime, TEXT) == 0)
+	if (strcmp(c->mode, "stalled-reader") == 0)
+		write_repeated(fd, LARGE_SIZE);
+	else if (strcmp(mime, TEXT) == 0)
 		write_all(fd, "copied text", strlen("copied text"));
 	else if (strcmp(mime, RICH) == 0)
 		write_all(fd, "\x01\x02rich", 6);
@@ -360,6 +384,28 @@ main(int argc, char **argv)
 		n = paste(h, IMAGE, got, sizeof got);
 		CHECK(n == 4 && memcmp(got, "\x89PNG", 4) == 0,
 		      "pasting the image gave %zu bytes", n);
+	} else if (strcmp(mode, "stalled-reader") == 0) {
+		struct pollfd pfd;
+		int fds[2];
+
+		copier_copy(h, &c, mode, text, 100);
+		copier_exit(h, &c);
+		CHECK(selection, "nothing is offered after the copier exited");
+		CHECK(pipe2(fds, O_CLOEXEC) == 0, "pipe");
+		wl_data_offer_receive(selection, TEXT, fds[1]);
+		close(fds[1]);
+		harness_roundtrip(h);
+		CHECK(answers(h),
+		      "polo stopped answering while a paste did not read");
+		/* The reader gives up after the first bytes. */
+		pfd.fd = fds[0];
+		pfd.events = POLLIN;
+		CHECK(poll(&pfd, 1, 3000) == 1 &&
+			      read(fds[0], got, sizeof got) > 0,
+		      "the stalled paste got no data");
+		close(fds[0]);
+		harness_roundtrip(h);
+		CHECK(answers(h), "polo did not survive a paste closed early");
 	} else if (strcmp(mode, "stalled-source") == 0) {
 		copier_copy(h, &c, mode, text, 100);
 		CHECK(c.held_fd >= 0, "the keeper did not ask for a copy");
