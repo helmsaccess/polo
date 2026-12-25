@@ -35,6 +35,9 @@ namespace Polo.Dbus {
         public const string SCREEN_READER_NAME = "org.gnome.Orca.KeyboardMonitor";
         private const string GNOME_A11Y = "org.gnome.desktop.a11y.applications";
         private const string MATE_AT_VISUAL = "org.mate.applications-at-visual";
+        private const string NOT_READER = "only the screen reader may watch the keyboard";
+        private const string READER_OFF =
+            "the screen reader is turned off (org.gnome.desktop.a11y.applications screen-reader-enabled)";
         private const int64 DOUBLE_PRESS_MS = 500;
         /* Orca 50.3 sends 464 keystrokes (libatspi adds each with Num Lock, Caps Lock and both). */
         private const uint MAX_GRABS = 4096;
@@ -162,7 +165,8 @@ namespace Polo.Dbus {
             return false;
         }
 
-        private async bool authorized (string sender) {
+        /* Why @sender may not use the monitor, or null when it may. */
+        private async string? refusal (string sender) {
             try {
                 var reply = yield connection.call ("org.freedesktop.DBus", "/org/freedesktop/DBus",
                                                    "org.freedesktop.DBus", "GetNameOwner",
@@ -171,9 +175,12 @@ namespace Polo.Dbus {
                                                    null);
                 string name_owner;
                 reply.get ("(s)", out name_owner);
-                return name_owner == sender && screen_reader_on ();
+                if (name_owner != sender) {
+                    return NOT_READER;
+                }
+                return screen_reader_on () ? null : READER_OFF;
             } catch (GLib.Error e) {
-                return false;
+                return NOT_READER;
             }
         }
 
@@ -186,23 +193,33 @@ namespace Polo.Dbus {
 
         private async void handle (string sender, string method, GLib.Variant parameters,
                                    owned GLib.DBusMethodInvocation invocation) {
-            bool admitted = yield authorized (sender);
+            var why = yield refusal (sender);
             /* A call answered after unexport () must not leave a client behind. */
-            if (exported == null) {
-                admitted = false;
+            if (why == null && exported == null) {
+                why = NOT_READER;
             }
-            if (!admitted) {
-                if (!refused.contains (sender)) {
-                    refused.insert (sender, true);
-                    Logging.scope (LogDomain.POLO).info (
-                        "refused the keyboard monitor to %s: only the screen reader may use it", sender);
+            if (why != null) {
+                /* Once per caller and reason. */
+                var seen = sender + " " + why;
+                if (!refused.contains (seen)) {
+                    if (refused.size () >= 256) {
+                        refused.remove_all ();
+                    }
+                    refused.insert (seen, true);
+                    /* A screen reader started by hand gets no keys: say why where its user can look. The
+                     * error names the setting to turn on; MATE's at-visual setting would admit it too. Calls
+                     * of a reader that lost the keyboard as the setting was turned off are no news. */
+                    if (why == READER_OFF && method == "WatchKeyboard") {
+                        Logging.scope (LogDomain.POLO).warning ("refused the keyboard monitor to %s: %s", sender, why);
+                    } else {
+                        Logging.scope (LogDomain.POLO).info ("refused the keyboard monitor to %s: %s", sender, why);
+                    }
                 }
                 /* Should a change of the setting have gone unreported, a refusal still ends every watch. */
                 if (clients.size () > 0 && !screen_reader_on ()) {
                     keep_only (null);
                 }
-                invocation.return_dbus_error ("org.freedesktop.DBus.Error.AccessDenied",
-                                              "only the screen reader may watch the keyboard");
+                invocation.return_dbus_error ("org.freedesktop.DBus.Error.AccessDenied", why);
                 return;
             }
             var client = client_for (sender);

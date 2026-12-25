@@ -424,6 +424,13 @@ main(int argc, char **argv)
 
 	r = start_reader(argv[2], "orca", READER_NAME);
 	wait_logged(h, &r, "watch denied");
+	CHECK(logged(&r,
+		     "error GDBus.Error:"
+		     "org.freedesktop.DBus.Error.AccessDenied: the "
+		     "screen reader is turned off "
+		     "(org.gnome.desktop.a11y.applications "
+		     "screen-reader-enabled)"),
+	      "the refusal did not name the setting");
 	stop_reader(&r);
 
 	/* Turned on only to be admitted and off again, a caller loses the
