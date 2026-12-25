@@ -544,6 +544,10 @@ typedef enum {
 	 * sent to clients, so a lone Caps Lock does not lock. Key filters
 	 * only. */
 	POLO_BACKEND_FILTER_CONSUME_STATE,
+	/* Consume a press and, while the key is held, pass the filter the
+	 * repeats that a client would make (PoloBackendKeyEvent.repeated).
+	 * Key filters only. */
+	POLO_BACKEND_FILTER_CONSUME_REPEAT,
 } PoloBackendFilterResult;
 
 /*
@@ -602,7 +606,10 @@ typedef enum {
 /*
  * A key press or release. keysym is the symbol at the active layout and
  * level, base_keysym the key's symbol in the first layout at the first
- * level; modifiers are the effective ones before this key.
+ * level; modifiers are the effective ones before this key. repeated marks
+ * a press the seat repeats after the key filter returned
+ * POLO_BACKEND_FILTER_CONSUME_REPEAT (no client gets that key, so no
+ * client repeats it).
  */
 typedef struct {
 	guint32 time_msec;
@@ -611,6 +618,7 @@ typedef struct {
 	guint32 base_keysym;
 	guint32 modifiers;
 	gboolean pressed;
+	gboolean repeated;
 } PoloBackendKeyEvent;
 
 /* A filter that consumes a press gets its release consumed too. */

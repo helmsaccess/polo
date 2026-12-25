@@ -133,7 +133,8 @@ namespace Polo {
         public enum FilterResult {
             PASS,
             CONSUME,
-            CONSUME_STATE
+            CONSUME_STATE,
+            CONSUME_REPEAT
         }
 
         /* Values from zwlr_foreign_toplevel_handle_v1.state. */
@@ -279,6 +280,7 @@ namespace Polo {
             public uint32 base_keysym;
             public Modifiers modifiers;
             public bool pressed;
+            public bool repeated;
         }
 
         [CCode (cname = "PoloBackendKeyFilter", has_target = true)]

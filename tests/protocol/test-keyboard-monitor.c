@@ -9,7 +9,8 @@
  * name; a watching reader sees keys the window still gets; a grabbed modifier
  * takes itself and every key pressed with it, a lone press is dropped and a
  * second one passes, and a grabbed Caps Lock locks only on that second press;
- * a grabbed keystroke and a full grab keep keys from the window; and when the
+ * a grabbed keystroke and a full grab keep keys from the window, and a held
+ * grabbed keystroke repeats at the keyboard's delay and rate; and when the
  * reader leaves, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
@@ -28,6 +29,8 @@
 #include <unistd.h>
 
 #include "harness.h"
+#include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
+#include "locker.h"
 
 #define XK_a 0x61
 #define XK_h 0x68
@@ -74,6 +77,40 @@ pause_ms(struct harness *h, int ms)
 		harness_roundtrip(h);
 		nanosleep(&step, NULL);
 	}
+}
+
+static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *inhibit_manager;
+
+static void
+global(void *data, struct wl_registry *registry, uint32_t name,
+       const char *interface, uint32_t version)
+{
+	if (strcmp(interface,
+		   zwp_keyboard_shortcuts_inhibit_manager_v1_interface.name) ==
+	    0)
+		inhibit_manager = wl_registry_bind(
+			registry, name,
+			&zwp_keyboard_shortcuts_inhibit_manager_v1_interface,
+			1);
+}
+
+static void
+global_remove(void *data, struct wl_registry *registry, uint32_t name)
+{
+}
+
+static const struct wl_registry_listener registry_listener = {
+	global,
+	global_remove,
+};
+
+static long
+now_ms(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec * 1000L + now.tv_nsec / 1000000L;
 }
 
 static void
@@ -141,6 +178,16 @@ count_logged(struct reader *r, const char *line)
 	if (file)
 		fclose(file);
 	return n;
+}
+
+static void
+wait_count(struct harness *h, struct reader *r, const char *line, int n)
+{
+	for (int i = 0; i < 300 && count_logged(r, line) < n; i++)
+		pause_ms(h, 20);
+	CHECK(count_logged(r, line) >= n,
+	      "the reader logged \"%s\" %d times, not %d", line,
+	      count_logged(r, line), n);
 }
 
 static void
@@ -225,15 +272,48 @@ window_got(struct harness *h, uint32_t key)
 	return got;
 }
 
+/* Holds F12 until the reader has had a few repeats of @line. */
+static void
+hold_repeating(struct harness *h, struct reader *r, const char *line)
+{
+	int before = count_logged(r, line);
+
+	harness_key(h, KEY_F12, true);
+	pause_ms(h, 700);
+	CHECK(count_logged(r, line) >= before + 3,
+	      "a held keystroke did not repeat (%d)",
+	      count_logged(r, line) - before);
+}
+
+/* After @what, the held key gives the reader no more presses. */
+static void
+check_repeat_ended(struct harness *h, struct reader *r, const char *line,
+		   const char *what)
+{
+	int presses;
+
+	pause_ms(h, 100);
+	presses = count_logged(r, line);
+	pause_ms(h, 300);
+	CHECK(count_logged(r, line) == presses, "the repeat went on after %s",
+	      what);
+}
+
 int
 main(int argc, char **argv)
 {
 	struct harness *h;
 	struct harness_window *w;
 	struct reader r;
-	char line[128];
+	char line[128], keygrabs[128];
 	char grabs[8192];
 	int n;
+	int presses;
+	long held_ms;
+	struct locker *l;
+	struct harness_window *other;
+	struct wl_registry *registry;
+	struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor;
 
 	CHECK(argc >= 3, "usage: %s POLO FAKE-ORCA", argv[0]);
 	CHECK(mkdtemp(dir), "mkdtemp: %s", strerror(errno));
@@ -339,6 +419,116 @@ main(int argc, char **argv)
 	      "a grabbed keystroke reached the window");
 	snprintf(line, sizeof line, "key 0 0 %d 0 %d", XK_F12, KEY_F12 + 8);
 	wait_logged(h, &r, line);
+	CHECK(count_logged(&r, line) == 1, "a tapped keystroke repeated");
+
+	/* 30 a second after 500 ms, which the window gets too. */
+	harness_set_setting(h, "org.mate.peripherals-keyboard", "rate", "30");
+	harness_set_setting(h, "org.mate.peripherals-keyboard", "delay", "500");
+	harness_roundtrip(h);
+	CHECK(h->repeat_rate == 30 && h->repeat_delay == 500,
+	      "unexpected repeat_info %d/%d", h->repeat_rate, h->repeat_delay);
+	held_ms = now_ms();
+	harness_key(h, KEY_F12, true);
+	pause_ms(h, 300);
+	presses = count_logged(&r, line) - 1;
+	/* Only meaningful if the pause ended well before the delay. */
+	if (now_ms() - held_ms < 450)
+		CHECK(presses == 1,
+		      "a held keystroke repeated before the delay (%d)",
+		      presses);
+	pause_ms(h, 700);
+	harness_key(h, KEY_F12, false);
+	held_ms = now_ms() - held_ms;
+	/* The release is the reader's last line from this press. */
+	snprintf(line, sizeof line, "key 1 0 %d 0 %d", XK_F12, KEY_F12 + 8);
+	wait_count(h, &r, line, 2);
+	snprintf(line, sizeof line, "key 0 0 %d 0 %d", XK_F12, KEY_F12 + 8);
+	presses = count_logged(&r, line) - 1;
+	/* The seat repeats every 1000 / 30 ms, rounded down, after the
+	 * delay. */
+	CHECK(presses >= 1 + 5 && presses <= 2 + (held_ms - 500) / (1000 / 30),
+	      "a keystroke held %ld ms gave %d presses", held_ms, presses);
+	CHECK(!window_got(h, KEY_F12),
+	      "a held grabbed keystroke reached the window");
+	pause_ms(h, 300);
+	CHECK(count_logged(&r, line) - 1 == presses,
+	      "a released keystroke went on repeating");
+
+	/* As for a client, a press of another key that repeats ends it, and
+	 * so does a new keyboard focus. */
+	hold_repeating(h, &r, line);
+	tap(h, KEY_A);
+	check_repeat_ended(h, &r, line, "another key was pressed");
+	harness_key(h, KEY_F12, false);
+
+	hold_repeating(h, &r, line);
+	other = harness_window_create(h, 200, 100, "other");
+	harness_wait_frame(h, other->surface);
+	CHECK(h->keyboard_focus == other->surface,
+	      "the new window has no focus");
+	check_repeat_ended(h, &r, line, "the keyboard focus changed");
+	harness_key(h, KEY_F12, false);
+	harness_window_destroy(other);
+	pause_ms(h, 100);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window did not get focus back");
+
+	/* Keys the monitor does not get while held do not repeat either. */
+	hold_repeating(h, &r, line);
+	l = locker_new(h);
+	locker_lock(l);
+	CHECK(wait_locked(h, l), "the session did not lock");
+	check_repeat_ended(h, &r, line, "the session locked");
+	harness_key(h, KEY_F12, false);
+	unlock(h, l);
+	pause_ms(h, 100);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window did not get focus back");
+
+	registry = wl_display_get_registry(h->display);
+	wl_registry_add_listener(registry, &registry_listener, NULL);
+	harness_roundtrip(h);
+	CHECK(inhibit_manager, "no shortcuts inhibit manager");
+	wl_registry_destroy(registry);
+	hold_repeating(h, &r, line);
+	inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+		inhibit_manager, w->surface, h->seat);
+	harness_roundtrip(h);
+	check_repeat_ended(h, &r, line, "a shortcut inhibitor took the keys");
+	harness_key(h, KEY_F12, false);
+	zwp_keyboard_shortcuts_inhibitor_v1_destroy(inhibitor);
+	pause_ms(h, 50);
+
+	/* And so does the reader giving up its name. */
+	hold_repeating(h, &r, line);
+	tell(&r, "release\n");
+	wait_logged(h, &r, "release ok");
+	/* Take the name and the grab again: no repeat of the held key may
+	 * come back. */
+	pause_ms(h, 100);
+	tell(&r, "request\n");
+	wait_logged(h, &r, "request ok");
+	{
+		int oks = count_logged(&r, "watch ok");
+
+		tell(&r, "watch\n");
+		wait_count(h, &r, "watch ok", oks + 1);
+		oks = count_logged(&r, "keygrabs ok");
+		snprintf(keygrabs, sizeof keygrabs, "keygrabs %d,%d %d:0\n",
+			 XK_Insert, XK_Caps_Lock, XK_F12);
+		tell(&r, keygrabs);
+		wait_count(h, &r, "keygrabs ok", oks + 1);
+	}
+	check_repeat_ended(h, &r, line, "the reader gave up its name");
+	harness_key(h, KEY_F12, false);
+	stop_reader(&r);
+	r = start_reader(argv[2], "reader");
+	wait_logged(h, &r, "watch ok");
+	snprintf(line, sizeof line, "keygrabs %d,%d %d:0\n", XK_Insert,
+		 XK_Caps_Lock, XK_F12);
+	tell(&r, line);
+	wait_logged(h, &r, "keygrabs ok");
+	snprintf(line, sizeof line, "key 0 0 %d 0 %d", XK_F12, KEY_F12 + 8);
 
 	tell(&r, "grab\n");
 	wait_logged(h, &r, "grab ok");
@@ -361,6 +551,7 @@ main(int argc, char **argv)
 	CHECK(window_got(h, KEY_F12),
 	      "the reader's keystroke grab outlived it");
 
+	zwp_keyboard_shortcuts_inhibit_manager_v1_destroy(inhibit_manager);
 	harness_window_destroy(w);
 	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
 	kill(bus_pid, SIGTERM);
