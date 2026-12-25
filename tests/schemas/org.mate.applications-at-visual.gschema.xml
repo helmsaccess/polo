@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A copy of mate-desktop's org.mate.applications-at-visual, for tests on
+  systems without mate-desktop's schemas.
+  SPDX-License-Identifier: LGPL-2.0-or-later
+-->
+<schemalist gettext-domain="mate-desktop">
+  <schema id="org.mate.applications-at-visual" path="/org/mate/desktop/applications/at/visual/">
+    <key name="exec" type="s">
+      <default>'orca'</default>
+      <summary>Preferred Visual assistive technology application</summary>
+      <description>Preferred Visual assistive technology application to be used for login, menu, or command line.</description>
+    </key>
+    <key name="startup" type="b">
+      <default>false</default>
+      <summary>Start preferred Visual assistive technology application</summary>
+      <description>MATE to start preferred Visual assistive technology application during login.</description>
+    </key>
+  </schema>
+</schemalist>

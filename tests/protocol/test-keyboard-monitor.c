@@ -19,7 +19,10 @@
  * setting is off gets a message OSD, which the shell UI announces, once,
  * and that another reader refused soon after gets none.
  *
- *   test-keyboard-monitor POLO FAKE-ORCA [FAKE-SHELL-UI]
+ * With MODE at-visual-at-login or at-visual-later it checks that MATE's
+ * at-visual settings admit a reader only if they were on when Polo started.
+ *
+ *   test-keyboard-monitor POLO FAKE-ORCA [FAKE-SHELL-UI | MODE]
  */
 
 #include <errno.h>
@@ -465,6 +468,68 @@ refused_reader_osd(int argc, char **argv)
 	return 0;
 }
 
+/*
+ * MATE's at-visual settings start Orca only at login: they admit a reader
+ * only if they were on when Polo started. @on_at_start: whether they were.
+ */
+static int
+at_visual(int argc, char **argv, bool on_at_start)
+{
+	static const char *schema = "org.mate.applications-at-visual";
+	struct harness *h;
+	struct reader r;
+
+	setenv("POLO_TEST_SETTINGS",
+	       on_at_start ? "org.mate.applications-at-visual/startup=true"
+			   : "org.mate.applications-at-visual/startup=false",
+	       1);
+	h = harness_start(argc, argv);
+	CHECK(strcmp(harness_get_setting(h, schema, "startup"),
+		     on_at_start ? "true" : "false") == 0,
+	      "the at-visual setting was not set at start");
+
+	if (on_at_start) {
+		struct harness_window *w;
+		char line[128];
+
+		w = harness_window_create(h, 300, 200, "typing");
+		harness_wait_frame(h, w->surface);
+		r = start_reader(argv[2], "orca", READER_NAME);
+		wait_logged(h, &r, "watch ok");
+		tell(&r, "grab\n");
+		wait_logged(h, &r, "grab ok");
+		/* Turned off, it takes the keyboard from the reader at once. */
+		harness_set_setting(h, schema, "startup", "false");
+		window_got(h, 0);
+		tap(h, KEY_A);
+		CHECK(window_got(h, KEY_A),
+		      "a reader turned off through at-visual kept its grab");
+		pause_ms(h, 100);
+		snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_a, 'a',
+			 KEY_A + 8);
+		CHECK(!logged(&r, line),
+		      "a reader turned off through at-visual still heard keys");
+		stop_reader(&r);
+		r = start_reader(argv[2], "orca", READER_NAME);
+		wait_logged(h, &r, "watch denied");
+		stop_reader(&r);
+		/* Turned on again in the session, it still counts. */
+		harness_set_setting(h, schema, "startup", "true");
+		r = start_reader(argv[2], "orca", READER_NAME);
+		wait_logged(h, &r, "watch ok");
+		stop_reader(&r);
+	} else {
+		/* Turned on in the session, it starts nothing at this login and
+		 * admits no one. */
+		harness_set_setting(h, schema, "startup", "true");
+		r = start_reader(argv[2], "orca", READER_NAME);
+		wait_logged(h, &r, "watch denied");
+		stop_reader(&r);
+	}
+	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -479,12 +544,19 @@ main(int argc, char **argv)
 	struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor;
 	struct menu menu;
 
-	CHECK(argc >= 3, "usage: %s POLO FAKE-ORCA [FAKE-SHELL-UI]", argv[0]);
+	CHECK(argc >= 3,
+	      "usage: %s POLO FAKE-ORCA "
+	      "[FAKE-SHELL-UI | at-visual-at-login | at-visual-later]",
+	      argv[0]);
 	CHECK(mkdtemp(dir), "mkdtemp: %s", strerror(errno));
 	dir_made = true;
 	atexit(cleanup);
 	start_bus();
 	setenv("POLO_TEST_A11Y", "1", 1);
+	if (argc > 3 && strcmp(argv[3], "at-visual-at-login") == 0)
+		return at_visual(argc, argv, true);
+	if (argc > 3 && strcmp(argv[3], "at-visual-later") == 0)
+		return at_visual(argc, argv, false);
 	if (argc > 3)
 		return refused_reader_osd(argc, argv);
 	h = harness_start(argc, argv);

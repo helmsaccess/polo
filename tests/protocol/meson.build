@@ -120,6 +120,16 @@ test('keyboard-monitor-refused', test_keyboard_monitor,
   timeout: 60,
 )
 
+# MATE's at-visual settings admit the reader only if they were on at login.
+foreach mode : ['at-visual-at-login', 'at-visual-later']
+  test('keyboard-monitor-' + mode, test_keyboard_monitor,
+    args: [polo_exe, files('fake-orca.py'), mode],
+    env: protocol_test_env,
+    suite: 'protocol',
+    timeout: 60,
+  )
+endforeach
+
 if get_option('debug-kill')
   test('debug-kill', executable('test-debug-kill', 'test-debug-kill.c', dependencies: harness_dep),
     args: [polo_exe],

@@ -12,11 +12,12 @@
  * "orca" when it starts, so its command line names neither its path nor its
  * interpreter. The setting is no barrier for a program of the session,
  * which can turn it on: screen-reader-enabled, turned on through the
- * settings service, starts the screen reader, which the user can notice;
- * the at-visual settings start nothing before the next login, so that way
- * is not noticeable. Without the check, any program that takes the free
- * name would read every key on a computer whose user does not use a screen
- * reader.
+ * settings service, starts the screen reader, which the user can notice.
+ * The at-visual settings start their screen reader only at login, so they
+ * count only if they said so when Polo started: turned on later, they
+ * would admit a program unnoticed, as they start nothing. Without the
+ * check, any program that takes the free name would read every key on a
+ * computer whose user does not use a screen reader.
  * A client that no longer owns the name, or whose screen reader is turned
  * off, loses its watch and grabs.
  *
@@ -85,8 +86,13 @@ namespace Polo.Dbus {
         private uint notice_timer = 0;
         private int64 last_notice_us = 0;
 
+        /* Whether the at-visual settings named Orca at startup when Polo started: the session reads them
+         * only at login. */
+        private bool at_visual_at_login;
+
         public KeyboardMonitor (GLib.DBusConnection connection) {
             this.connection = connection;
+            at_visual_at_login = at_visual_on ();
         }
 
         public void export () throws GLib.Error {
@@ -160,7 +166,7 @@ namespace Polo.Dbus {
 
         /* ---- Who may ask ------------------------------------------------- */
 
-        private static bool screen_reader_on () {
+        private bool screen_reader_on () {
             var source = GLib.SettingsSchemaSource.get_default ();
             if (source == null) {
                 return false;
@@ -170,7 +176,12 @@ namespace Polo.Dbus {
                 new GLib.Settings.full (gnome, null, null).get_boolean ("screen-reader-enabled")) {
                 return true;
             }
-            var mate = source.lookup (MATE_AT_VISUAL, true);
+            return at_visual_at_login && at_visual_on ();
+        }
+
+        private static bool at_visual_on () {
+            var source = GLib.SettingsSchemaSource.get_default ();
+            var mate = source != null ? source.lookup (MATE_AT_VISUAL, true) : null;
             if (mate != null && mate.has_key ("startup") && mate.has_key ("exec")) {
                 var settings = new GLib.Settings.full (mate, null, null);
                 var exec = settings.get_string ("exec").strip ();
@@ -239,8 +250,8 @@ namespace Polo.Dbus {
                     }
                     refused.insert (seen, true);
                     /* A screen reader started by hand gets no keys: say why where its user can look. The
-                     * error names the setting to turn on; MATE's at-visual setting would admit it too. Calls
-                     * of a reader that lost the keyboard as the setting was turned off are no news. */
+                     * error names the setting to turn on. Calls of a reader that lost the keyboard as the
+                     * setting was turned off are no news. */
                     if (why == READER_OFF && method == "WatchKeyboard") {
                         Logging.scope (LogDomain.POLO).warning ("refused the keyboard monitor to %s: %s", sender, why);
                     } else {
