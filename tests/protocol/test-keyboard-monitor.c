@@ -516,6 +516,12 @@ at_visual(int argc, char **argv, bool on_at_start)
 		r = start_reader(argv[2], "reader");
 		wait_logged(h, &r, "watch ok");
 		stop_reader(&r);
+		/* The sessions start <exec>.desktop: with any other value than
+		 * orca they start no Orca, and the setting admits no one. */
+		harness_set_setting(h, schema, "exec", "'orca -x'");
+		r = start_reader(argv[2], "reader");
+		wait_logged(h, &r, "watch denied");
+		stop_reader(&r);
 		harness_window_destroy(w);
 	} else {
 		/* Turned on in the session, it starts nothing at this login and

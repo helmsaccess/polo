@@ -177,8 +177,9 @@ namespace Polo.Dbus {
             var mate = source != null ? source.lookup (MATE_AT_VISUAL, true) : null;
             if (mate != null && mate.has_key ("startup") && mate.has_key ("exec")) {
                 var settings = new GLib.Settings.full (mate, null, null);
-                return settings.get_boolean ("startup") &&
-                       GLib.Path.get_basename (settings.get_string ("exec").strip ().split (" ")[0]) == "orca";
+                /* Both sessions start <exec>.desktop, and MATE's preferences write "orca":
+                 * any other value starts no Orca at login. */
+                return settings.get_boolean ("startup") && settings.get_string ("exec") == "orca";
             }
             return false;
         }
