@@ -1100,14 +1100,45 @@ namespace Polo.Shell {
                 media_keys.stop_repeat ();
             }
             media_keys = keys;
+            reader_key = 0;
         }
 
         public Dbus.KeyboardMonitor? keyboard_monitor = null;
+        private uint reader_key = 0;
+
+        /* The key that turns the screen reader on and off, and its release; locked, the locker decides. */
+        private bool is_reader_key (Backend.KeyEvent event, bool locked) {
+            if (!event.pressed) {
+                bool ours = reader_key != 0 && event.keycode == reader_key;
+                if (ours) {
+                    reader_key = 0;
+                }
+                return ours;
+            }
+            if (locked || media_keys.match (event) != Input.MediaKey.SCREENREADER) {
+                if (event.keycode == reader_key) {
+                    reader_key = 0;
+                }
+                return false;
+            }
+            reader_key = event.keycode;
+            return true;
+        }
 
         private Backend.FilterResult on_key (Backend.Seat seat, Backend.KeyEvent event) {
-            /* Only the monitor takes keys the seat repeats, and only it keeps track of held keys. */
+            bool locked = server.get_lock_state () != Backend.LockState.UNLOCKED;
+            /* Only the monitor takes keys the seat repeats, and only it keeps track of held keys;
+             * a release taken elsewhere still ends the screen-reader key. */
             if (event.repeated || event.elsewhere) {
+                if (event.elsewhere && media_keys != null && is_reader_key (event, locked)) {
+                    return media_keys.filter (event, locked);
+                }
                 return keyboard_monitor != null ? keyboard_monitor.filter (event) : Backend.FilterResult.PASS;
+            }
+            /* Before the screen reader, which may hold the whole keyboard and hang, and before Polo's grabs. */
+            if (media_keys != null && is_reader_key (event, locked)) {
+                locate_pointer.key (event);
+                return media_keys.filter (event, locked);
             }
             if (keyboard_monitor != null) {
                 var taken = keyboard_monitor.filter (event);
@@ -1116,7 +1147,6 @@ namespace Polo.Shell {
                 }
             }
             locate_pointer.key (event);
-            bool locked = server.get_lock_state () != Backend.LockState.UNLOCKED;
             if (media_keys != null && (!grab_active || !event.pressed) &&
                 media_keys.filter (event, locked) == Backend.FilterResult.CONSUME) {
                 return Backend.FilterResult.CONSUME;
