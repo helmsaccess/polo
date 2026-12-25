@@ -6,4 +6,5 @@ data/polo.desktop.in
 shell-ui/a11y.vala
 src/application.vala
 src/session/phases.vala
+src/shell/magnifier.vala
 src/shell/share-chooser.vala
