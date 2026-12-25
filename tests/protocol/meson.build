@@ -102,10 +102,19 @@ foreach name : ['ssd', 'frame-input', 'shade', 'frame-scale', 'output-replug', '
   )
 endforeach
 
-# A screen reader's keyboard monitor, on a bus of its own.
+# A screen reader's keyboard monitor, on a bus of its own, with the media-keys fixture for the screen-reader key.
+# Keep in step with protocol_test_env.
+keyboard_monitor_env = environment()
+keyboard_monitor_env.set('WESTON_MODULE_MAP', weston_module_map)
+keyboard_monitor_env.set('GSETTINGS_BACKEND', 'memory')
+keyboard_monitor_env.set('GSETTINGS_SCHEMA_DIR', meson.project_build_root() / 'data' + ':' +
+                         meson.current_build_dir() / '..' / 'schemas' + ':' +
+                         meson.current_build_dir() / '..' / 'vala')
+keyboard_monitor_env.set('POLO_SHELL_UI', '')
 test('keyboard-monitor', executable('test-keyboard-monitor', 'test-keyboard-monitor.c', dependencies: harness_dep),
   args: [polo_exe, files('fake-orca.py')],
-  env: protocol_test_env,
+  depends: media_keys_schemas,
+  env: keyboard_monitor_env,
   suite: 'protocol',
   timeout: 90,
 )

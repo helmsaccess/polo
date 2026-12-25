@@ -18,5 +18,6 @@
     <key name="help" type="s"><default>''</default></key>
     <key name="play" type="s"><default>'XF86AudioPlay'</default></key>
     <key name="logout" type="s"><default>''</default></key>
+    <key name="screenreader" type="s"><default>'&lt;Alt&gt;&lt;Mod4&gt;s'</default></key>
   </schema>
 </schemalist>
