@@ -155,8 +155,9 @@ namespace Polo.Dbus {
             var mate = source.lookup (MATE_AT_VISUAL, true);
             if (mate != null && mate.has_key ("startup") && mate.has_key ("exec")) {
                 var settings = new GLib.Settings.full (mate, null, null);
-                return settings.get_boolean ("startup") &&
-                       GLib.Path.get_basename (settings.get_string ("exec").strip ().split (" ")[0]) == "orca";
+                var exec = settings.get_string ("exec").strip ();
+                return settings.get_boolean ("startup") && exec != "" &&
+                       GLib.Path.get_basename (exec.split (" ")[0]) == "orca";
             }
             return false;
         }
