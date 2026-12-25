@@ -6,7 +6,9 @@
  * clipboard keeper: a client sets the selection, the keeper copies it, the
  * client destroys its source (so the keeper's copy becomes the selection),
  * then a new client source replaces the copy. Polo must survive every round
- * and a reader must get the latest text.
+ * and a reader must get the latest text. A request with an older serial than
+ * the selection's, or the same, leaves the selection alone and cancels its
+ * source.
  *
  *   test-clipboard-handover POLO
  */
@@ -25,6 +27,7 @@
 static struct wl_data_device_manager *manager;
 static struct wl_data_offer *selection;
 static char contents[64];
+static struct wl_data_source *cancelled;
 
 static void
 global(void *data, struct wl_registry *registry, uint32_t name,
@@ -64,6 +67,7 @@ source_send(void *data, struct wl_data_source *source, const char *mime,
 static void
 source_cancelled(void *data, struct wl_data_source *source)
 {
+	cancelled = source;
 }
 
 static const struct wl_data_source_listener source_listener = {
@@ -164,6 +168,7 @@ main(int argc, char **argv)
 	struct wl_registry *registry = wl_display_get_registry(h->display);
 	struct harness_window *w;
 	struct wl_data_device *device;
+	struct wl_data_source *newer, *older, *same;
 	char text[32], copied[32];
 	uint32_t serial = 100;
 
@@ -192,6 +197,20 @@ main(int argc, char **argv)
 		      "round %d: the keeper's copy reads \"%s\", not \"%s\"",
 		      round, contents, copied);
 	}
+
+	newer = offer_text(h, device, "newer", serial += 10);
+	older = offer_text(h, device, "older", serial - 5);
+	CHECK(cancelled == older,
+	      "the source of an outdated request was not cancelled");
+	same = offer_text(h, device, "same", serial);
+	CHECK(cancelled == same,
+	      "the source of a request with the same serial was not cancelled");
+	CHECK(strcmp(read_selection(h), "newer") == 0,
+	      "an outdated request changed the selection to \"%s\"", contents);
+	wl_data_source_destroy(same);
+	wl_data_source_destroy(older);
+	wl_data_source_destroy(newer);
+	harness_roundtrip(h);
 
 	if (selection)
 		wl_data_offer_destroy(selection);

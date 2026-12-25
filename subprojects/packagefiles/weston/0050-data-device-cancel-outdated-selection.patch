@@ -1,0 +1,18 @@
+--- a/libweston/data-device.c
++++ b/libweston/data-device.c
+@@ -1288,6 +1288,15 @@
+ 		return;
+ 	}
+ 
++	/* A request not newer than the current selection does not take effect;
++	 * tell the client, as for a source that another one replaced. */
++	if (seat->selection_data_source &&
++	    seat->selection_data_source != source &&
++	    seat->selection_serial - serial < UINT32_MAX / 2) {
++		source->cancel(source);
++		return;
++	}
++
+ 	/* FIXME: Store serial and check against incoming serial here. */
+ 	weston_seat_set_selection(seat, source, serial);
+ }
