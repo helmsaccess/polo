@@ -11,7 +11,8 @@ It takes org.gnome.Orca.KeyboardMonitor, unless its program is called
 one a line: grab, ungrab, watch, unwatch, release (gives the bus name up),
 request (takes it again),
 "keygrabs MODIFIER,... KEYSYM:MASK,..." (either list may be "-"), quit.
-LOG gets "watch ok" or "watch denied", "<command> ok|denied" and one
+LOG gets "watch ok" or "watch denied", "<command> ok|denied", an
+"error MESSAGE" line for each failed call, and one
 "key RELEASED STATE KEYSYM UNICHAR KEYCODE" line for each KeyEvent.
 """
 
@@ -39,7 +40,8 @@ def call(method, args=None):
     try:
         bus.call_sync(NAME, PATH, INTERFACE, method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
         return "ok"
-    except GLib.Error:
+    except GLib.Error as e:
+        log.write(f"error {e.message}\n")
         return "denied"
 
 
