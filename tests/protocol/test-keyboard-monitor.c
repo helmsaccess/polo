@@ -4,16 +4,16 @@
  *
  * org.freedesktop.a11y.KeyboardMonitor on a private session bus, with
  * fake-orca.py as the screen reader (copied as "orca", or "notorca"): only
- * the owner of org.gnome.Orca.KeyboardMonitor may use it, whatever its
- * process is called and whether the screen reader setting is on, and only
- * while it owns that name; a watching reader sees keys the window still
- * gets; a grabbed modifier takes itself and every key pressed with it, a
- * lone press is dropped and a second one passes, and a grabbed Caps Lock
- * locks only on that second press; a grabbed keystroke and a full grab keep
- * keys from the window, also beyond the 256th grabbed keystroke, and a held
- * grabbed keystroke repeats at the keyboard's delay and rate; a modifier
- * released under a full grab is let go, also when another grab takes its
- * release; and when the reader leaves, its grabs go with it.
+ * the owner of org.gnome.Orca.KeyboardMonitor with the screen reader turned
+ * on may use it, whatever its process is called, and only while it owns
+ * that name; a watching reader sees keys the window still gets; a grabbed
+ * modifier takes itself and every key pressed with it, a lone press is
+ * dropped and a second one passes, and a grabbed Caps Lock locks only on
+ * that second press; a grabbed keystroke and a full grab keep keys from the
+ * window, also beyond the 256th grabbed keystroke, and a held grabbed
+ * keystroke repeats at the keyboard's delay and rate; a modifier released
+ * under a full grab is let go, also when another grab takes its release;
+ * and when the reader leaves or is turned off, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -423,7 +423,26 @@ main(int argc, char **argv)
 	harness_wait_frame(h, w->surface);
 
 	r = start_reader(argv[2], "orca", READER_NAME);
+	wait_logged(h, &r, "watch denied");
+	stop_reader(&r);
+
+	/* Turned on only to be admitted and off again, a caller loses the
+	 * keyboard at once, its full grab included. */
+	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
+			    "screen-reader-enabled", "true");
+	r = start_reader(argv[2], "orca", READER_NAME);
 	wait_logged(h, &r, "watch ok");
+	tell(&r, "grab\n");
+	wait_logged(h, &r, "grab ok");
+	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
+			    "screen-reader-enabled", "false");
+	window_got(h, 0);
+	tap(h, KEY_A);
+	CHECK(window_got(h, KEY_A),
+	      "a reader turned off kept its grab of the keyboard");
+	pause_ms(h, 100);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	CHECK(!logged(&r, line), "a reader turned off still heard keys");
 	stop_reader(&r);
 
 	harness_set_setting(h, "org.gnome.desktop.a11y.applications",

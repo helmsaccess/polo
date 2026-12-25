@@ -5,12 +5,20 @@
  * org.freedesktop.a11y.KeyboardMonitor, as GNOME's mutter offers it: on
  * Wayland, Orca (libatspi's a11y manager device) sees keys and takes its own
  * commands through it. It hands every keystroke to its client, so it answers
- * only the screen reader: the caller that owns org.gnome.Orca.KeyboardMonitor.
- * As in mutter and KWin, the bus name is the screen reader's identity: with
- * python-setproctitle, Orca replaces its command line with "orca", so it
- * names neither its path nor its interpreter, and a screen reader started
- * by hand runs with the screen reader setting off.
- * A client that no longer owns the name loses its watch and grabs.
+ * only the screen reader: a caller that owns org.gnome.Orca.KeyboardMonitor
+ * while the screen reader is turned on (screen-reader-enabled, or Orca as
+ * MATE's visual assistive technology at startup). As in mutter and KWin, the
+ * bus name is the screen reader's identity: Orca renames its process to
+ * "orca" when it starts, so its command line names neither its path nor its
+ * interpreter. The setting is no barrier for a program of the session,
+ * which can turn it on: screen-reader-enabled, turned on through the
+ * settings service, starts the screen reader, which the user can notice;
+ * the at-visual settings start nothing before the next login, so that way
+ * is not noticeable. Without the check, any program that takes the free
+ * name would read every key on a computer whose user does not use a screen
+ * reader.
+ * A client that no longer owns the name, or whose screen reader is turned
+ * off, loses its watch and grabs.
  *
  * A key the monitor takes never reaches a client, so no client repeats it;
  * the seat repeats it instead (PoloBackendKeyEvent.repeated), and the
@@ -25,6 +33,8 @@ namespace Polo.Dbus {
         public const string INTERFACE = "org.freedesktop.a11y.KeyboardMonitor";
         private const string RESOURCE = "/org/mate/polo/dbus/org.freedesktop.a11y.KeyboardMonitor.xml";
         public const string SCREEN_READER_NAME = "org.gnome.Orca.KeyboardMonitor";
+        private const string GNOME_A11Y = "org.gnome.desktop.a11y.applications";
+        private const string MATE_AT_VISUAL = "org.mate.applications-at-visual";
         private const int64 DOUBLE_PRESS_MS = 500;
         /* Orca 50.3 sends 464 keystrokes (libatspi adds each with Num Lock, Caps Lock and both). */
         private const uint MAX_GRABS = 4096;
@@ -52,6 +62,8 @@ namespace Polo.Dbus {
         private Registration? exported = null;
         private uint owner = 0;
         private uint reader_watch = 0;
+        /* The settings screen_reader_on () reads, kept so that their changes are heard. */
+        private GLib.Settings[] reader_switches = {};
         private GLib.HashTable<string, Client> clients =
             new GLib.HashTable<string, Client> (GLib.str_hash, GLib.str_equal);
         private GLib.HashTable<uint, Backend.FilterResult> consumed =
@@ -70,9 +82,44 @@ namespace Polo.Dbus {
                                                               GLib.BusNameWatcherFlags.NONE,
                                                               (c, name, name_owner) => keep_only (name_owner),
                                                               (c, name) => keep_only (null));
+            watch_switch (GNOME_A11Y, { "screen-reader-enabled" });
+            watch_switch (MATE_AT_VISUAL, { "startup", "exec" });
+        }
+
+        private void watch_switch (string id, string[] keys) {
+            var source = GLib.SettingsSchemaSource.get_default ();
+            var schema = source != null ? source.lookup (id, true) : null;
+            if (schema == null) {
+                return;
+            }
+            foreach (unowned string key in keys) {
+                if (!schema.has_key (key)) {
+                    return;
+                }
+            }
+            var settings = new GLib.Settings.full (schema, null, null);
+            settings.changed.connect (on_switched);
+            /* GSettings reports changes only of keys read while a handler is connected. */
+            foreach (unowned string key in keys) {
+                settings.get_value (key);
+            }
+            reader_switches += settings;
+        }
+
+        /* Turned off, the screen reader loses its watch and grabs at once, not at its next call. */
+        private void on_switched (GLib.Settings settings, string key) {
+            if (clients.size () == 0 || screen_reader_on ()) {
+                return;
+            }
+            Logging.scope (LogDomain.POLO).info ("the screen reader was turned off: revoking its keyboard access");
+            keep_only (null);
         }
 
         public void unexport () {
+            foreach (var settings in reader_switches) {
+                settings.changed.disconnect (on_switched);
+            }
+            reader_switches = {};
             if (reader_watch != 0) {
                 GLib.Bus.unwatch_name (reader_watch);
                 reader_watch = 0;
@@ -95,6 +142,25 @@ namespace Polo.Dbus {
 
         /* ---- Who may ask ------------------------------------------------- */
 
+        private static bool screen_reader_on () {
+            var source = GLib.SettingsSchemaSource.get_default ();
+            if (source == null) {
+                return false;
+            }
+            var gnome = source.lookup (GNOME_A11Y, true);
+            if (gnome != null && gnome.has_key ("screen-reader-enabled") &&
+                new GLib.Settings.full (gnome, null, null).get_boolean ("screen-reader-enabled")) {
+                return true;
+            }
+            var mate = source.lookup (MATE_AT_VISUAL, true);
+            if (mate != null && mate.has_key ("startup") && mate.has_key ("exec")) {
+                var settings = new GLib.Settings.full (mate, null, null);
+                return settings.get_boolean ("startup") &&
+                       GLib.Path.get_basename (settings.get_string ("exec").strip ().split (" ")[0]) == "orca";
+            }
+            return false;
+        }
+
         private async bool authorized (string sender) {
             try {
                 var reply = yield connection.call ("org.freedesktop.DBus", "/org/freedesktop/DBus",
@@ -104,7 +170,7 @@ namespace Polo.Dbus {
                                                    null);
                 string name_owner;
                 reply.get ("(s)", out name_owner);
-                return name_owner == sender;
+                return name_owner == sender && screen_reader_on ();
             } catch (GLib.Error e) {
                 return false;
             }
@@ -119,11 +185,20 @@ namespace Polo.Dbus {
 
         private async void handle (string sender, string method, GLib.Variant parameters,
                                    owned GLib.DBusMethodInvocation invocation) {
-            if (!yield authorized (sender)) {
+            bool admitted = yield authorized (sender);
+            /* A call answered after unexport () must not leave a client behind. */
+            if (exported == null) {
+                admitted = false;
+            }
+            if (!admitted) {
                 if (!refused.contains (sender)) {
                     refused.insert (sender, true);
                     Logging.scope (LogDomain.POLO).info (
                         "refused the keyboard monitor to %s: only the screen reader may use it", sender);
+                }
+                /* Should a change of the setting have gone unreported, a refusal still ends every watch. */
+                if (clients.size () > 0 && !screen_reader_on ()) {
+                    keep_only (null);
                 }
                 invocation.return_dbus_error ("org.freedesktop.DBus.Error.AccessDenied",
                                               "only the screen reader may watch the keyboard");
