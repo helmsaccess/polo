@@ -149,11 +149,14 @@ namespace Polo.Dbus {
             }
             var client = client_for (sender);
             switch (method) {
+                /* A lone modifier press before or during a full grab is not the first of a double press. */
                 case "GrabKeyboard":
                     client.grabbed = true;
+                    client.lone_keysym = 0;
                     break;
                 case "UngrabKeyboard":
                     client.grabbed = false;
+                    client.lone_keysym = 0;
                     break;
                 case "WatchKeyboard":
                     client.watching = true;
@@ -237,17 +240,16 @@ namespace Polo.Dbus {
             return false;
         }
 
+        /* The modifier bookkeeping runs under a full grab too: Orca enters learn mode on Orca+H and the
+         * modifier's release comes while the grab is on. */
         private static bool grabs (Client client, Backend.KeyEvent event, int64 now_ms) {
-            if (client.grabbed) {
-                return true;
-            }
             uint32 keysym = event.keysym;
             if (has (client.modifiers, keysym)) {
                 if (event.pressed) {
                     bool second = client.lone_keysym == keysym && now_ms - client.lone_released_ms < DOUBLE_PRESS_MS;
                     client.lone_keysym = 0;
                     if (second) {
-                        return false;
+                        return client.grabbed;
                     }
                     client.held_modifier = keysym;
                     client.used_while_held = false;
@@ -261,10 +263,13 @@ namespace Polo.Dbus {
                     client.held_modifier = 0;
                     return true;
                 }
-                return false;
+                return client.grabbed;
             }
             if (client.held_modifier != 0) {
                 client.used_while_held = true;
+                return true;
+            }
+            if (client.grabbed) {
                 return true;
             }
             uint32 state = (uint32) event.modifiers;
