@@ -55,4 +55,5 @@ diff_files =
   weston/0048-drm-clean-up-after-failed-backend.patch,
   weston/0049-desktop-compare-configures-against-acked-state.patch,
   weston/0050-clipboard-keep-a-text-type.patch,
-  weston/0051-clipboard-write-to-readers-without-blocking.patch
+  weston/0051-clipboard-write-to-readers-without-blocking.patch,
+  weston/0052-clipboard-bound-the-kept-copy.patch

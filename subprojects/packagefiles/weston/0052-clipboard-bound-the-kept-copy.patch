@@ -1,0 +1,127 @@
+--- a/libweston/clipboard.c
++++ b/libweston/clipboard.c
+@@ -41,6 +41,10 @@
+ #include "libweston-internal.h"
+ #include "shared/helpers.h"
+ 
++/* The most the keeper holds of a selection: more than any text a user
++ * copies, enough for a screenshot. A larger selection is not kept. */
++#define CLIPBOARD_MAX_SIZE (64 * 1024 * 1024)
++
+ struct clipboard_source {
+ 	struct weston_data_source base;
+ 	struct wl_array contents;
+@@ -87,28 +91,70 @@
+ {
+ 	struct clipboard_source *source = data;
+ 	struct clipboard *clipboard = source->clipboard;
+-	char *p;
+-	int len, size;
++	struct weston_seat *seat;
++	char *p, extra;
++	size_t room;
++	ssize_t len;
+ 
+-	if (source->contents.alloc - source->contents.size < 1024) {
+-		wl_array_add(&source->contents, 1024);
+-		source->contents.size -= 1024;
++	if (source->contents.alloc - source->contents.size < 1024 &&
++	    source->contents.size < CLIPBOARD_MAX_SIZE) {
++		/* Grow to the limit at most. wl_array doubles from 16
++		 * bytes, so with a power of two it never grows past it. */
++		room = CLIPBOARD_MAX_SIZE - source->contents.size;
++		if (room > 1024)
++			room = 1024;
++		if (wl_array_add(&source->contents, room) == NULL)
++			goto drop;
++		source->contents.size -= room;
+ 	}
+ 
+-	p = source->contents.data + source->contents.size;
+-	size = source->contents.alloc - source->contents.size;
+-	len = read(fd, p, size);
++	if (source->contents.size < CLIPBOARD_MAX_SIZE) {
++		p = (char *) source->contents.data + source->contents.size;
++		room = source->contents.alloc - source->contents.size;
++		if (room > CLIPBOARD_MAX_SIZE - source->contents.size)
++			room = CLIPBOARD_MAX_SIZE - source->contents.size;
++	} else {
++		/* Full: one more byte means the selection is too large. */
++		p = &extra;
++		room = 1;
++	}
++	len = read(fd, p, room);
+ 	if (len == 0) {
+ 		wl_event_source_remove(source->event_source);
+ 		close(fd);
+ 		source->event_source = NULL;
+-	} else if (len < 0) {
+-		clipboard_source_unref(source);
+-		clipboard->source = NULL;
+-	} else {
+-		source->contents.size += len;
++		return 1;
+ 	}
++	if (len < 0 && (errno == EINTR || errno == EAGAIN))
++		return 1;
++	if (len < 0)
++		goto drop;
++	if (p == &extra) {
++		weston_log("clipboard: not keeping a selection of more than "
++			   "%d bytes\n", CLIPBOARD_MAX_SIZE);
++		goto drop;
++	}
++	source->contents.size += len;
++	return 1;
+ 
++drop:
++	/* Stop reading, also for pastes that still hold the source. */
++	wl_event_source_remove(source->event_source);
++	close(fd);
++	source->event_source = NULL;
++	if (clipboard->source == source) {
++		/* Cleared first, so that the keeper does not offer the copy
++		 * again when the selection ends. Pastes already reading the
++		 * copy get what was read. */
++		clipboard->source = NULL;
++		seat = clipboard->seat;
++		/* The serial of the selection came from its program; one
++		 * past it is newer whatever the display's serial is. */
++		if (seat->selection_data_source == &source->base)
++			weston_seat_set_selection(seat, NULL,
++						  seat->selection_serial + 1);
++		clipboard_source_unref(source);
++	}
+ 	return 1;
+ }
+ 
+@@ -255,18 +301,26 @@
+ 	int flags;
+ 
+ 	client = zalloc(sizeof *client);
+-	if (client == NULL)
++	if (client == NULL) {
++		close(fd);
+ 		return;
++	}
+ 
+ 	/* A reader that does not read must not stop the compositor. */
+ 	flags = fcntl(fd, F_GETFL);
+ 	if (flags != -1)
+ 		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+-	client->source = source;
+-	source->refcount++;
+ 	client->event_source =
+ 		wl_event_loop_add_fd(loop, fd, WL_EVENT_WRITABLE,
+ 				     clipboard_client_data, client);
++	if (client->event_source == NULL) {
++		/* Not a pipe or socket, for example a regular file. */
++		close(fd);
++		free(client);
++		return;
++	}
++	client->source = source;
++	source->refcount++;
+ }
+ 
+ /* The keeper copies one type of each selection. Prefer text: a program
