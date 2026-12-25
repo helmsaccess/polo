@@ -5,10 +5,11 @@
  * org.freedesktop.a11y.KeyboardMonitor, as GNOME's mutter offers it: on
  * Wayland, Orca (libatspi's a11y manager device) sees keys and takes its own
  * commands through it. It hands every keystroke to its client, so it answers
- * only the screen reader: a caller that owns org.gnome.Orca.KeyboardMonitor
- * while the screen reader is turned on. As in mutter and KWin, the bus name
- * is the screen reader's identity: Orca renames its process to "orca" when it
- * starts, so its command line names neither its path nor its interpreter.
+ * only the screen reader: the caller that owns org.gnome.Orca.KeyboardMonitor.
+ * As in mutter and KWin, the bus name is the screen reader's identity: with
+ * python-setproctitle, Orca replaces its command line with "orca", so it
+ * names neither its path nor its interpreter, and a screen reader started
+ * by hand runs with the screen reader setting off.
  * A client that no longer owns the name loses its watch and grabs.
  */
 
@@ -19,8 +20,6 @@ namespace Polo.Dbus {
         public const string INTERFACE = "org.freedesktop.a11y.KeyboardMonitor";
         private const string RESOURCE = "/org/mate/polo/dbus/org.freedesktop.a11y.KeyboardMonitor.xml";
         public const string SCREEN_READER_NAME = "org.gnome.Orca.KeyboardMonitor";
-        private const string GNOME_A11Y = "org.gnome.desktop.a11y.applications";
-        private const string MATE_AT_VISUAL = "org.mate.applications-at-visual";
         private const int64 DOUBLE_PRESS_MS = 500;
         private const uint MAX_GRABS = 256;
 
@@ -89,25 +88,6 @@ namespace Polo.Dbus {
 
         /* ---- Who may ask ------------------------------------------------- */
 
-        private static bool screen_reader_on () {
-            var source = GLib.SettingsSchemaSource.get_default ();
-            if (source == null) {
-                return false;
-            }
-            var gnome = source.lookup (GNOME_A11Y, true);
-            if (gnome != null && gnome.has_key ("screen-reader-enabled") &&
-                new GLib.Settings.full (gnome, null, null).get_boolean ("screen-reader-enabled")) {
-                return true;
-            }
-            var mate = source.lookup (MATE_AT_VISUAL, true);
-            if (mate != null && mate.has_key ("startup") && mate.has_key ("exec")) {
-                var settings = new GLib.Settings.full (mate, null, null);
-                return settings.get_boolean ("startup") &&
-                       GLib.Path.get_basename (settings.get_string ("exec").strip ().split (" ")[0]) == "orca";
-            }
-            return false;
-        }
-
         private async bool authorized (string sender) {
             try {
                 var reply = yield connection.call ("org.freedesktop.DBus", "/org/freedesktop/DBus",
@@ -117,7 +97,7 @@ namespace Polo.Dbus {
                                                    null);
                 string name_owner;
                 reply.get ("(s)", out name_owner);
-                return name_owner == sender && screen_reader_on ();
+                return name_owner == sender;
             } catch (GLib.Error e) {
                 return false;
             }

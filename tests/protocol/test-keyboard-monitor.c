@@ -4,12 +4,13 @@
  *
  * org.freedesktop.a11y.KeyboardMonitor on a private session bus, with
  * fake-orca.py as the screen reader (copied as "orca", or "notorca"): only
- * the owner of org.gnome.Orca.KeyboardMonitor with the screen reader turned
- * on may use it, whatever its process is called, and only while it owns that
- * name; a watching reader sees keys the window still gets; a grabbed
- * modifier takes itself and every key pressed with it, a lone press is
- * dropped and a second one passes; a grabbed keystroke and a full grab keep
- * keys from the window; and when the reader leaves, its grabs go with it.
+ * the owner of org.gnome.Orca.KeyboardMonitor may use it, whatever its
+ * process is called and whether the screen reader setting is on, and only
+ * while it owns that name; a watching reader sees keys the window still
+ * gets; a grabbed modifier takes itself and every key pressed with it, a
+ * lone press is dropped and a second one passes; a grabbed keystroke and a
+ * full grab keep keys from the window; and when the reader leaves, its grabs
+ * go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -242,7 +243,7 @@ main(int argc, char **argv)
 	harness_wait_frame(h, w->surface);
 
 	r = start_reader(argv[2], "orca", READER_NAME);
-	wait_logged(h, &r, "watch denied");
+	wait_logged(h, &r, "watch ok");
 	stop_reader(&r);
 
 	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
