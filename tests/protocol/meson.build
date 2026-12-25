@@ -102,12 +102,22 @@ foreach name : ['ssd', 'frame-input', 'shade', 'frame-scale', 'output-replug', '
   )
 endforeach
 
+fake_shell_ui = executable('fake-shell-ui', 'fake-shell-ui.c', dependencies: harness_dep)
+
 # A screen reader's keyboard monitor, on a bus of its own.
-test('keyboard-monitor', executable('test-keyboard-monitor', 'test-keyboard-monitor.c', dependencies: harness_dep),
+test_keyboard_monitor = executable('test-keyboard-monitor', 'test-keyboard-monitor.c', dependencies: harness_dep)
+test('keyboard-monitor', test_keyboard_monitor,
   args: [polo_exe, files('fake-orca.py')],
   env: protocol_test_env,
   suite: 'protocol',
   timeout: 90,
+)
+# The OSD a reader refused because the setting is off gets.
+test('keyboard-monitor-refused', test_keyboard_monitor,
+  args: [polo_exe, files('fake-orca.py'), fake_shell_ui],
+  env: protocol_test_env,
+  suite: 'protocol',
+  timeout: 60,
 )
 
 if get_option('debug-kill')
@@ -119,7 +129,6 @@ if get_option('debug-kill')
   )
 endif
 
-fake_shell_ui = executable('fake-shell-ui', 'fake-shell-ui.c', dependencies: harness_dep)
 test('toplevel-icon', executable('test-toplevel-icon', 'test-toplevel-icon.c', dependencies: harness_dep),
   args: [polo_exe, fake_shell_ui],
   env: protocol_test_env,
