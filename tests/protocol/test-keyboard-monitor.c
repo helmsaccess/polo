@@ -9,8 +9,8 @@
  * while it owns that name; a watching reader sees keys the window still
  * gets; a grabbed modifier takes itself and every key pressed with it, a
  * lone press is dropped and a second one passes; a grabbed keystroke and a
- * full grab keep keys from the window; and when the reader leaves, its grabs
- * go with it.
+ * full grab keep keys from the window, also beyond the 256th grabbed
+ * keystroke; and when the reader leaves, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -32,6 +32,7 @@
 #define XK_a 0x61
 #define XK_h 0x68
 #define XK_Insert 0xff63
+#define XK_F11 0xffc8
 #define XK_F12 0xffc9
 
 #define READER_NAME "org.gnome.Orca.KeyboardMonitor"
@@ -139,6 +140,16 @@ count_logged(struct reader *r, const char *line)
 	if (file)
 		fclose(file);
 	return n;
+}
+
+static void
+wait_count(struct harness *h, struct reader *r, const char *line, int n)
+{
+	for (int i = 0; i < 300 && count_logged(r, line) < n; i++)
+		pause_ms(h, 20);
+	CHECK(count_logged(r, line) >= n,
+	      "the reader logged \"%s\" %d times, not %d", line,
+	      count_logged(r, line), n);
 }
 
 static void
@@ -306,6 +317,35 @@ main(int argc, char **argv)
 	      "a grabbed keystroke reached the window");
 	snprintf(line, sizeof line, "key 0 0 %d 0 %d", XK_F12, KEY_F12 + 8);
 	wait_logged(h, &r, line);
+
+	/* More keystrokes than Orca grabs (464): the last one counts. */
+	{
+		char grabs[8192];
+		int n = snprintf(grabs, sizeof grabs, "keygrabs %d ",
+				 XK_Insert);
+		int oks;
+
+		for (int i = 0; i < 600; i++)
+			n += snprintf(grabs + n, sizeof grabs - n, "%d:0,",
+				      0x1000100 + i);
+		snprintf(grabs + n, sizeof grabs - n, "%d:0\n", XK_F11);
+		oks = count_logged(&r, "keygrabs ok");
+		tell(&r, grabs);
+		wait_count(h, &r, "keygrabs ok", oks + 1);
+		window_got(h, 0);
+		tap(h, KEY_F11);
+		CHECK(!window_got(h, KEY_F11),
+		      "the 601st grabbed keystroke reached the window");
+
+		/* Back to F12 for the checks after the reader exits. */
+		snprintf(line, sizeof line, "keygrabs %d %d:0\n", XK_Insert,
+			 XK_F12);
+		tell(&r, line);
+		wait_count(h, &r, "keygrabs ok", oks + 2);
+	}
+	window_got(h, 0);
+	tap(h, KEY_F12);
+	CHECK(!window_got(h, KEY_F12), "F12 was not grabbed again");
 
 	tell(&r, "grab\n");
 	wait_logged(h, &r, "grab ok");

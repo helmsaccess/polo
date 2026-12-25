@@ -21,7 +21,8 @@ namespace Polo.Dbus {
         private const string RESOURCE = "/org/mate/polo/dbus/org.freedesktop.a11y.KeyboardMonitor.xml";
         public const string SCREEN_READER_NAME = "org.gnome.Orca.KeyboardMonitor";
         private const int64 DOUBLE_PRESS_MS = 500;
-        private const uint MAX_GRABS = 256;
+        /* Orca 50.3 sends 464 keystrokes (libatspi adds each with Num Lock, Caps Lock and both). */
+        private const uint MAX_GRABS = 4096;
 
         private class Keystroke {
             public uint32 keysym;
@@ -199,6 +200,10 @@ namespace Polo.Dbus {
                 client.keystrokes += new Keystroke () { keysym = keysym, modifiers = mask };
             }
             client.held_modifier = 0;
+            if (modifiers.n_children () > MAX_GRABS || keystrokes.n_children () > MAX_GRABS) {
+                Logging.scope (LogDomain.POLO).warning (
+                    "the screen reader (%s) grabs more than %u keys; the rest are ignored", client.sender, MAX_GRABS);
+            }
         }
 
         /* ---- Keys -------------------------------------------------------- */
