@@ -3,13 +3,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * org.freedesktop.a11y.KeyboardMonitor on a private session bus, with
- * fake-orca.py as the screen reader (copied as "reader", or "nameless"):
- * only the owner of Orca's bus name may use it, whatever its program is
- * called, and only while the screen reader is turned on; a watching reader
- * sees keys the window still gets; a grabbed modifier takes itself and every
- * key pressed with it, a lone press is dropped and a second one passes; a
- * grabbed keystroke and a full grab keep keys from the window; and when the
- * reader leaves, its grabs go with it.
+ * fake-orca.py as the screen reader (copied as "reader", or "nameless"): only
+ * the owner of org.gnome.Orca.KeyboardMonitor with the screen reader turned
+ * on may use it, whatever its process is called, and only while it owns that
+ * name; a watching reader sees keys the window still gets; a grabbed modifier
+ * takes itself and every key pressed with it, a lone press is dropped and a
+ * second one passes; a grabbed keystroke and a full grab keep keys from the
+ * window; and when the reader leaves, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -122,6 +122,22 @@ logged(struct reader *r, const char *line)
 	return found;
 }
 
+static int
+count_logged(struct reader *r, const char *line)
+{
+	FILE *file = fopen(r->log, "r");
+	char buf[256];
+	int n = 0;
+
+	while (file && fgets(buf, sizeof buf, file)) {
+		buf[strcspn(buf, "\n")] = '\0';
+		n += strcmp(buf, line) == 0;
+	}
+	if (file)
+		fclose(file);
+	return n;
+}
+
 static void
 wait_logged(struct harness *h, struct reader *r, const char *line)
 {
@@ -232,6 +248,20 @@ main(int argc, char **argv)
 			    "screen-reader-enabled", "true");
 	r = start_reader(argv[2], "nameless");
 	wait_logged(h, &r, "watch denied");
+	stop_reader(&r);
+
+	r = start_reader(argv[2], "reader");
+	wait_logged(h, &r, "watch ok");
+	tap(h, KEY_A);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	wait_logged(h, &r, line);
+	tell(&r, "release\n");
+	wait_logged(h, &r, "release ok");
+	pause_ms(h, 200);
+	tap(h, KEY_A);
+	pause_ms(h, 200);
+	CHECK(count_logged(&r, line) == 1,
+	      "a reader that gave up the name still got keys");
 	stop_reader(&r);
 
 	r = start_reader(argv[2], "reader");

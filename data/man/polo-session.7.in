@@ -105,8 +105,9 @@ Screen layout, for display settings programs.
 The screen sharing chooser.
 .TP
 .B org.freedesktop.a11y.Manager
-The keyboard monitor interface of screen readers, answered only for Orca when
-the screen reader is turned on.
+The keyboard monitor interface of screen readers, answered only for the owner
+of the bus name org.gnome.Orca.KeyboardMonitor while the screen reader is
+turned on.
 .PP
 For screen sharing and screenshots Polo starts
 .B xdg\-desktop\-portal\-wlr

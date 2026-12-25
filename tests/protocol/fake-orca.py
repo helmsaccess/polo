@@ -7,8 +7,8 @@ libatspi's a11y manager device uses it, for test-keyboard-monitor.
   orca LOG
 
 It takes org.gnome.Orca.KeyboardMonitor, unless its program is called
-"nameless", and watches the keyboard, then reads commands from stdin, one a
-line: grab, ungrab, watch, unwatch,
+"nameless", and watches the keyboard, then reads commands from stdin,
+one a line: grab, ungrab, watch, unwatch, release (gives the bus name up),
 "keygrabs MODIFIER,... KEYSYM:MASK,..." (either list may be "-"), quit.
 LOG gets "watch ok" or "watch denied", "<command> ok|denied" and one
 "key RELEASED STATE KEYSYM UNICHAR KEYCODE" line for each KeyEvent.
@@ -22,6 +22,7 @@ from gi.repository import Gio, GLib
 NAME = "org.freedesktop.a11y.Manager"
 PATH = "/org/freedesktop/a11y/Manager"
 INTERFACE = "org.freedesktop.a11y.KeyboardMonitor"
+READER_NAME = "org.gnome.Orca.KeyboardMonitor"
 
 log = open(sys.argv[1], "a", buffering=1)
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
@@ -29,7 +30,7 @@ loop = GLib.MainLoop()
 
 if os.path.basename(sys.argv[0]) != "nameless":
     bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                  "RequestName", GLib.Variant("(su)", ("org.gnome.Orca.KeyboardMonitor", 0)),
+                  "RequestName", GLib.Variant("(su)", (READER_NAME, 0)),
                   None, Gio.DBusCallFlags.NONE, -1, None)
 
 
@@ -69,6 +70,10 @@ def on_line(channel, condition):
     command = words[0]
     if command == "keygrabs":
         result = call("SetKeyGrabs", parse_grabs(words[1:]))
+    elif command == "release":
+        bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                      "ReleaseName", GLib.Variant("(s)", (READER_NAME,)), None, Gio.DBusCallFlags.NONE, -1, None)
+        result = "ok"
     else:
         result = call({"grab": "GrabKeyboard", "ungrab": "UngrabKeyboard",
                        "watch": "WatchKeyboard", "unwatch": "UnwatchKeyboard"}[command])
