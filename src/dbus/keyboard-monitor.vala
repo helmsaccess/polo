@@ -5,8 +5,11 @@
  * org.freedesktop.a11y.KeyboardMonitor, as GNOME's mutter offers it: on
  * Wayland, Orca (libatspi's a11y manager device) sees keys and takes its own
  * commands through it. It hands every keystroke to its client, so it answers
- * only the screen reader: a caller that owns org.gnome.Orca.KeyboardMonitor,
- * runs a root-owned orca program, while the screen reader is turned on.
+ * only the screen reader: a caller that owns org.gnome.Orca.KeyboardMonitor
+ * while the screen reader is turned on. As in mutter and KWin, the bus name
+ * is the screen reader's identity: Orca renames its process to "orca" when it
+ * starts, so its command line names neither its path nor its interpreter.
+ * A client that no longer owns the name loses its watch and grabs.
  */
 
 namespace Polo.Dbus {
@@ -42,6 +45,7 @@ namespace Polo.Dbus {
         private GLib.DBusConnection connection;
         private Registration? exported = null;
         private uint owner = 0;
+        private uint reader_watch = 0;
         private GLib.HashTable<string, Client> clients =
             new GLib.HashTable<string, Client> (GLib.str_hash, GLib.str_equal);
         private GLib.HashTable<uint, bool> consumed = new GLib.HashTable<uint, bool> (GLib.direct_hash,
@@ -56,9 +60,17 @@ namespace Polo.Dbus {
         public void export () throws GLib.Error {
             exported = new Registration (connection, PATH, Registration.load (RESOURCE, INTERFACE), on_method);
             owner = GLib.Bus.own_name_on_connection (connection, NAME, GLib.BusNameOwnerFlags.DO_NOT_QUEUE);
+            reader_watch = GLib.Bus.watch_name_on_connection (connection, SCREEN_READER_NAME,
+                                                              GLib.BusNameWatcherFlags.NONE,
+                                                              (c, name, name_owner) => keep_only (name_owner),
+                                                              (c, name) => keep_only (null));
         }
 
         public void unexport () {
+            if (reader_watch != 0) {
+                GLib.Bus.unwatch_name (reader_watch);
+                reader_watch = 0;
+            }
             foreach (var client in clients.get_values ()) {
                 if (client.watch != 0) {
                     GLib.Bus.unwatch_name (client.watch);
@@ -96,29 +108,6 @@ namespace Polo.Dbus {
             return false;
         }
 
-        private static bool runs_orca (uint32 pid) {
-            uint8[] raw;
-            try {
-                GLib.FileUtils.get_data ("/proc/%u/cmdline".printf (pid), out raw);
-            } catch (GLib.FileError e) {
-                return false;
-            }
-            string[] args = {};
-            int start = 0;
-            for (int i = 0; i < raw.length && args.length < 3; i++) {
-                if (raw[i] == 0) {
-                    args += (string) raw[start:i];
-                    start = i + 1;
-                }
-            }
-            for (int i = 0; i < args.length && i < 2; i++) {
-                if (GLib.Path.get_basename (args[i]) == "orca") {
-                    return CommandLine.test_mode || Policy.TrustRules.root_owned_file (args[i]);
-                }
-            }
-            return false;
-        }
-
         private async bool authorized (string sender) {
             try {
                 var reply = yield connection.call ("org.freedesktop.DBus", "/org/freedesktop/DBus",
@@ -128,16 +117,7 @@ namespace Polo.Dbus {
                                                    null);
                 string name_owner;
                 reply.get ("(s)", out name_owner);
-                if (name_owner != sender) {
-                    return false;
-                }
-                reply = yield connection.call ("org.freedesktop.DBus", "/org/freedesktop/DBus",
-                                               "org.freedesktop.DBus", "GetConnectionUnixProcessID",
-                                               new GLib.Variant ("(s)", sender), new GLib.VariantType ("(u)"),
-                                               GLib.DBusCallFlags.NONE, 2000, null);
-                uint32 pid;
-                reply.get ("(u)", out pid);
-                return runs_orca (pid) && screen_reader_on ();
+                return name_owner == sender && screen_reader_on ();
             } catch (GLib.Error e) {
                 return false;
             }
@@ -198,6 +178,19 @@ namespace Polo.Dbus {
                                                               null, on_vanished);
             Logging.scope (LogDomain.POLO).info ("the screen reader (%s) uses the keyboard monitor", sender);
             return client;
+        }
+
+        /* The screen reader's name moved to @name_owner, or is gone. */
+        private void keep_only (string? name_owner) {
+            string[] others = {};
+            foreach (unowned string sender in clients.get_keys ()) {
+                if (sender != name_owner) {
+                    others += sender;
+                }
+            }
+            foreach (unowned string sender in others) {
+                on_vanished (connection, sender);
+            }
         }
 
         private void on_vanished (GLib.DBusConnection connection, string name) {

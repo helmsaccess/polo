@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * org.freedesktop.a11y.KeyboardMonitor on a private session bus, with
- * fake-orca.py as the screen reader (copied as "orca", or "notorca"):
- * only orca with the screen reader turned on may use it; a watching reader
- * sees keys the window still gets; a grabbed modifier takes itself and every
- * key pressed with it, a lone press is dropped and a second one passes; a
- * grabbed keystroke and a full grab keep keys from the window; and when the
- * reader leaves, its grabs go with it.
+ * fake-orca.py as the screen reader (copied as "orca", or "notorca"): only
+ * the owner of org.gnome.Orca.KeyboardMonitor with the screen reader turned
+ * on may use it, whatever its process is called, and only while it owns that
+ * name; a watching reader sees keys the window still gets; a grabbed
+ * modifier takes itself and every key pressed with it, a lone press is
+ * dropped and a second one passes; a grabbed keystroke and a full grab keep
+ * keys from the window; and when the reader leaves, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -31,6 +32,8 @@
 #define XK_h 0x68
 #define XK_Insert 0xff63
 #define XK_F12 0xffc9
+
+#define READER_NAME "org.gnome.Orca.KeyboardMonitor"
 
 struct reader {
 	pid_t pid;
@@ -121,6 +124,22 @@ logged(struct reader *r, const char *line)
 	return found;
 }
 
+static int
+count_logged(struct reader *r, const char *line)
+{
+	FILE *file = fopen(r->log, "r");
+	char buf[256];
+	int n = 0;
+
+	while (file && fgets(buf, sizeof buf, file)) {
+		buf[strcspn(buf, "\n")] = '\0';
+		n += strcmp(buf, line) == 0;
+	}
+	if (file)
+		fclose(file);
+	return n;
+}
+
 static void
 wait_logged(struct harness *h, struct reader *r, const char *line)
 {
@@ -140,7 +159,7 @@ copy_as(const char *from, const char *name, char *path, size_t size)
 }
 
 static struct reader
-start_reader(const char *script, const char *name)
+start_reader(const char *script, const char *name, const char *bus_name)
 {
 	struct reader r;
 	char path[300];
@@ -160,7 +179,8 @@ start_reader(const char *script, const char *name)
 		dup2(fds[0], STDIN_FILENO);
 		close(fds[0]);
 		close(fds[1]);
-		execlp("python3", "python3", path, r.log, (char *)NULL);
+		execlp("python3", "python3", path, r.log, bus_name,
+		       (char *)NULL);
 		_exit(127);
 	}
 	close(fds[0]);
@@ -221,17 +241,31 @@ main(int argc, char **argv)
 	w = harness_window_create(h, 300, 200, "typing");
 	harness_wait_frame(h, w->surface);
 
-	r = start_reader(argv[2], "notorca");
-	wait_logged(h, &r, "watch denied");
-	stop_reader(&r);
-
-	r = start_reader(argv[2], "orca");
+	r = start_reader(argv[2], "orca", READER_NAME);
 	wait_logged(h, &r, "watch denied");
 	stop_reader(&r);
 
 	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
 			    "screen-reader-enabled", "true");
-	r = start_reader(argv[2], "orca");
+	r = start_reader(argv[2], "orca", "-");
+	wait_logged(h, &r, "watch denied");
+	stop_reader(&r);
+
+	r = start_reader(argv[2], "notorca", READER_NAME);
+	wait_logged(h, &r, "watch ok");
+	tap(h, KEY_A);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	wait_logged(h, &r, line);
+	tell(&r, "release\n");
+	wait_logged(h, &r, "release ok");
+	pause_ms(h, 200);
+	tap(h, KEY_A);
+	pause_ms(h, 200);
+	CHECK(count_logged(&r, line) == 1,
+	      "a reader that gave up the name still got keys");
+	stop_reader(&r);
+
+	r = start_reader(argv[2], "orca", READER_NAME);
 	wait_logged(h, &r, "watch ok");
 
 	window_got(h, 0);

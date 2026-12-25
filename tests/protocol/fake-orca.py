@@ -4,10 +4,11 @@
 """A screen reader's side of org.freedesktop.a11y.KeyboardMonitor, as
 libatspi's a11y manager device uses it, for test-keyboard-monitor.
 
-  orca LOG
+  orca LOG [NAME]
 
-It takes org.gnome.Orca.KeyboardMonitor and watches the keyboard, then reads
-commands from stdin, one a line: grab, ungrab, watch, unwatch,
+It takes the bus name NAME, org.gnome.Orca.KeyboardMonitor unless given
+("-" takes none), and watches the keyboard, then reads commands from stdin,
+one a line: grab, ungrab, watch, unwatch, release (gives the bus name up),
 "keygrabs MODIFIER,... KEYSYM:MASK,..." (either list may be "-"), quit.
 LOG gets "watch ok" or "watch denied", "<command> ok|denied" and one
 "key RELEASED STATE KEYSYM UNICHAR KEYCODE" line for each KeyEvent.
@@ -25,9 +26,11 @@ log = open(sys.argv[1], "a", buffering=1)
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 loop = GLib.MainLoop()
 
-bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-              "RequestName", GLib.Variant("(su)", ("org.gnome.Orca.KeyboardMonitor", 0)),
-              None, Gio.DBusCallFlags.NONE, -1, None)
+name = sys.argv[2] if len(sys.argv) > 2 else "org.gnome.Orca.KeyboardMonitor"
+if name != "-":
+    bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                  "RequestName", GLib.Variant("(su)", (name, 0)),
+                  None, Gio.DBusCallFlags.NONE, -1, None)
 
 
 def call(method, args=None):
@@ -66,6 +69,10 @@ def on_line(channel, condition):
     command = words[0]
     if command == "keygrabs":
         result = call("SetKeyGrabs", parse_grabs(words[1:]))
+    elif command == "release":
+        bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                      "ReleaseName", GLib.Variant("(s)", (name,)), None, Gio.DBusCallFlags.NONE, -1, None)
+        result = "ok"
     else:
         result = call({"grab": "GrabKeyboard", "ungrab": "UngrabKeyboard",
                        "watch": "WatchKeyboard", "unwatch": "UnwatchKeyboard"}[command])
