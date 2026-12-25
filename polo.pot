@@ -1331,6 +1331,12 @@ msgstr ""
 msgid "- the MATE Wayland compositor and session"
 msgstr ""
 
+#: src/application.vala:392
+msgid ""
+"The screen reader setting is off, so the screen reader gets no keys. Turn "
+"the setting on, then start the screen reader again."
+msgstr ""
+
 #: src/session/phases.vala:289
 msgid "The panel keeps crashing, so it will not be restarted."
 msgstr ""

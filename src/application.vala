@@ -382,6 +382,16 @@ namespace Polo {
                     keyboard_monitor = new Dbus.KeyboardMonitor (GLib.Bus.get_sync (GLib.BusType.SESSION));
                     keyboard_monitor.export ();
                     desktop.keyboard_monitor = keyboard_monitor;
+                    /*
+                     * The refused reader still speaks: the OSD's announcement tells its user why its keys
+                     * do nothing. Without a shell UI only the log line is left.
+                     */
+                    keyboard_monitor.refused_while_off.connect (() => {
+                        server.get_shell_ui ().show_osd (
+                            Backend.OsdKind.MESSAGE, null, "preferences-desktop-accessibility",
+                            _("The screen reader setting is off, so the screen reader gets no keys. " +
+                              "Turn the setting on, then start the screen reader again."), -1);
+                    });
                 } catch (GLib.Error e) {
                     log.warning ("cannot provide %s: %s", Dbus.KeyboardMonitor.NAME, e.message);
                     keyboard_monitor = null;

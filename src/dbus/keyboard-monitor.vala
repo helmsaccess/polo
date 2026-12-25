@@ -74,6 +74,17 @@ namespace Polo.Dbus {
         private GLib.HashTable<string, bool> refused = new GLib.HashTable<string, bool> (GLib.str_hash,
                                                                                           GLib.str_equal);
 
+        /*
+         * A screen reader started while the setting is off was refused: its user should hear why. Emitted
+         * NOTICE_DELAY_SECONDS after the refusal, while the setting is still off, and at most once per
+         * NOTICE_INTERVAL_SECONDS, as any program can take the reader's name and be refused.
+         */
+        public signal void refused_while_off ();
+        private const uint NOTICE_DELAY_SECONDS = 3;
+        private const int64 NOTICE_INTERVAL_SECONDS = 300;
+        private uint notice_timer = 0;
+        private int64 last_notice_us = 0;
+
         public KeyboardMonitor (GLib.DBusConnection connection) {
             this.connection = connection;
         }
@@ -119,6 +130,10 @@ namespace Polo.Dbus {
         }
 
         public void unexport () {
+            if (notice_timer != 0) {
+                GLib.Source.remove (notice_timer);
+                notice_timer = 0;
+            }
             foreach (var settings in reader_switches) {
                 settings.changed.disconnect (on_switched);
             }
@@ -184,6 +199,23 @@ namespace Polo.Dbus {
             }
         }
 
+        private void notice_refused () {
+            if (exported == null || notice_timer != 0 ||
+                (last_notice_us != 0 &&
+                 GLib.get_monotonic_time () - last_notice_us < NOTICE_INTERVAL_SECONDS * 1000000)) {
+                return;
+            }
+            /* The refusal comes while the reader starts: give it time to listen. */
+            notice_timer = GLib.Timeout.add_seconds (NOTICE_DELAY_SECONDS, () => {
+                notice_timer = 0;
+                if (!screen_reader_on ()) {
+                    last_notice_us = GLib.get_monotonic_time ();
+                    refused_while_off ();
+                }
+                return GLib.Source.REMOVE;
+            });
+        }
+
         /* ---- Requests ---------------------------------------------------- */
 
         private void on_method (string sender, string method, GLib.Variant parameters,
@@ -218,6 +250,10 @@ namespace Polo.Dbus {
                 /* Should a change of the setting have gone unreported, a refusal still ends every watch. */
                 if (clients.size () > 0 && !screen_reader_on ()) {
                     keep_only (null);
+                }
+                /* libatspi calls WatchKeyboard once, when the reader starts. */
+                if (why == READER_OFF && method == "WatchKeyboard") {
+                    notice_refused ();
                 }
                 invocation.return_dbus_error ("org.freedesktop.DBus.Error.AccessDenied", why);
                 return;

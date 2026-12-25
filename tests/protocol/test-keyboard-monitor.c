@@ -15,7 +15,11 @@
  * under a full grab is let go, also when another grab takes its release;
  * and when the reader leaves or is turned off, its grabs go with it.
  *
- *   test-keyboard-monitor POLO FAKE-ORCA
+ * With FAKE-SHELL-UI it checks only that a reader refused because the
+ * setting is off gets a message OSD, which the shell UI announces, once,
+ * and that another reader refused soon after gets none.
+ *
+ *   test-keyboard-monitor POLO FAKE-ORCA [FAKE-SHELL-UI]
  */
 
 #include <errno.h>
@@ -398,6 +402,69 @@ check_repeat_ended(struct harness *h, struct reader *r, const char *line,
 	      what);
 }
 
+/* The refused reader's user hears why its keys do nothing. */
+static int
+count_in_file(const char *path, const char *line)
+{
+	FILE *file = fopen(path, "r");
+	char buf[512];
+	int count = 0;
+
+	while (file && fgets(buf, sizeof buf, file)) {
+		buf[strcspn(buf, "\n")] = '\0';
+		count += strcmp(buf, line) == 0;
+	}
+	if (file)
+		fclose(file);
+	return count;
+}
+
+static int
+refused_reader_osd(int argc, char **argv)
+{
+	static const char osd[] =
+		"show_osd 3 none preferences-desktop-accessibility The screen "
+		"reader setting is off, so the screen reader gets no keys. "
+		"Turn the setting on, then start the screen reader again. -1";
+	struct harness *h;
+	struct reader r;
+	char osd_log[300];
+
+	snprintf(osd_log, sizeof osd_log, "%s/shell-ui.log", dir);
+	setenv("FAKE_SHELL_UI_LOG", osd_log, 1);
+	setenv("POLO_SHELL_UI", argv[3], 1);
+	setenv("LANGUAGE", "C", 1);
+	h = harness_start(argc, argv);
+	for (int i = 0; i < 300 && h->shell_ui_binds == 0; i++)
+		pause_ms(h, 10);
+	CHECK(h->shell_ui_binds == 1, "fake-shell-ui did not bind");
+
+	r = start_reader(argv[2], "orca", READER_NAME);
+	wait_logged(h, &r, "watch denied");
+	/* The OSD waits three seconds. */
+	for (int i = 0; i < 600 && count_in_file(osd_log, osd) == 0; i++)
+		pause_ms(h, 10);
+	CHECK(count_in_file(osd_log, osd) == 1,
+	      "the refused reader got no OSD");
+	/* Refused again, the same reader gets no second one. */
+	tell(&r, "watch\n");
+	wait_count(h, &r, "watch denied", 2);
+	pause_ms(h, 5000);
+	CHECK(count_in_file(osd_log, osd) == 1,
+	      "the reader refused twice got %d OSDs, not one",
+	      count_in_file(osd_log, osd));
+	stop_reader(&r);
+	/* Nor does another one soon after. */
+	r = start_reader(argv[2], "orca", READER_NAME);
+	wait_logged(h, &r, "watch denied");
+	pause_ms(h, 5000);
+	CHECK(count_in_file(osd_log, osd) == 1,
+	      "a second refused reader got an OSD within minutes");
+	stop_reader(&r);
+	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -412,12 +479,14 @@ main(int argc, char **argv)
 	struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor;
 	struct menu menu;
 
-	CHECK(argc >= 3, "usage: %s POLO FAKE-ORCA", argv[0]);
+	CHECK(argc >= 3, "usage: %s POLO FAKE-ORCA [FAKE-SHELL-UI]", argv[0]);
 	CHECK(mkdtemp(dir), "mkdtemp: %s", strerror(errno));
 	dir_made = true;
 	atexit(cleanup);
 	start_bus();
 	setenv("POLO_TEST_A11Y", "1", 1);
+	if (argc > 3)
+		return refused_reader_osd(argc, argv);
 	h = harness_start(argc, argv);
 	w = harness_window_create(h, 300, 200, "typing");
 	harness_wait_frame(h, w->surface);
