@@ -407,7 +407,7 @@ main(int argc, char **argv)
 	struct harness *h;
 	struct harness_window *w;
 	struct reader r;
-	char line[128], keygrabs[128];
+	char line[128], keygrabs[128], q_line[128];
 	int presses, releases, before;
 	long held_ms;
 	struct locker *l;
@@ -904,6 +904,36 @@ main(int argc, char **argv)
 	tap(h, KEY_H);
 	CHECK(window_got(h, KEY_H), "a key taken in a menu stayed held");
 
+	before = count_logged(&r, "keygrabs ok");
+	snprintf(keygrabs, sizeof keygrabs, "keygrabs %d,%d %d:0\n", XK_Insert,
+		 XK_Caps_Lock, XK_F12);
+	tell(&r, keygrabs);
+	wait_count(h, &r, "keygrabs ok", before + 1);
+
+	/* While locked the reader neither hears what is typed nor takes it,
+	 * a letter it registered as a modifier included. */
+	before = count_logged(&r, "keygrabs ok");
+	snprintf(keygrabs, sizeof keygrabs, "keygrabs %d,%d,%d %d:0\n",
+		 XK_Insert, XK_Caps_Lock, XK_p, XK_F12);
+	tell(&r, keygrabs);
+	wait_count(h, &r, "keygrabs ok", before + 1);
+	pause_ms(h, 600);
+	l = locker_new(h);
+	locker_lock(l);
+	CHECK(wait_locked(h, l), "the session did not lock");
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_p, 'p', KEY_P + 8);
+	before = count_logged(&r, line);
+	snprintf(q_line, sizeof q_line, "key 0 0 %d %d %d", XK_q, 'q',
+		 KEY_Q + 8);
+	presses = count_logged(&r, q_line);
+	tap(h, KEY_P);
+	tap(h, KEY_Q);
+	pause_ms(h, 300);
+	CHECK(count_logged(&r, line) == before &&
+		      count_logged(&r, q_line) == presses,
+	      "the reader heard keys typed while locked");
+	unlock(h, l);
+	pause_ms(h, 100);
 	before = count_logged(&r, "keygrabs ok");
 	snprintf(keygrabs, sizeof keygrabs, "keygrabs %d,%d %d:0\n", XK_Insert,
 		 XK_Caps_Lock, XK_F12);
