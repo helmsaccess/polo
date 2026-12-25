@@ -8,7 +8,7 @@
  * sees keys the window still gets; a grabbed modifier takes itself and every
  * key pressed with it, a lone press is dropped and a second one passes; a
  * grabbed keystroke and a full grab keep keys from the window; and when the
- * reader leaves, its grabs go with it.
+ * reader leaves, or hangs (SIGSTOP) and is turned off, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -292,6 +292,23 @@ main(int argc, char **argv)
 	tap(h, KEY_F12);
 	CHECK(window_got(h, KEY_F12),
 	      "the reader's keystroke grab outlived it");
+
+	r = start_reader(argv[2], "orca");
+	wait_logged(h, &r, "watch ok");
+	tell(&r, "grab\n");
+	wait_logged(h, &r, "grab ok");
+	kill(r.pid, SIGSTOP);
+	tap(h, KEY_B);
+	CHECK(!window_got(h, KEY_B), "a full grab let a key reach the window");
+	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
+			    "screen-reader-enabled", "false");
+	tap(h, KEY_C);
+	CHECK(window_got(h, KEY_C),
+	      "a hung reader kept its full grab after it was turned off");
+	kill(r.pid, SIGKILL);
+	waitpid(r.pid, NULL, 0);
+	close(r.commands);
+	reader_pid = 0;
 
 	harness_window_destroy(w);
 	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");

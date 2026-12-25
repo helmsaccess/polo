@@ -48,6 +48,7 @@ namespace Polo.Dbus {
                                                                                          GLib.direct_equal);
         private GLib.HashTable<string, bool> refused = new GLib.HashTable<string, bool> (GLib.str_hash,
                                                                                           GLib.str_equal);
+        private GLib.Settings? reader_switch = null;
 
         public KeyboardMonitor (GLib.DBusConnection connection) {
             this.connection = connection;
@@ -56,15 +57,21 @@ namespace Polo.Dbus {
         public void export () throws GLib.Error {
             exported = new Registration (connection, PATH, Registration.load (RESOURCE, INTERFACE), on_method);
             owner = GLib.Bus.own_name_on_connection (connection, NAME, GLib.BusNameOwnerFlags.DO_NOT_QUEUE);
+            var source = GLib.SettingsSchemaSource.get_default ();
+            var schema = source != null ? source.lookup (GNOME_A11Y, true) : null;
+            if (schema != null && schema.has_key ("screen-reader-enabled")) {
+                reader_switch = new GLib.Settings.full (schema, null, null);
+                reader_switch.changed["screen-reader-enabled"].connect (on_switched);
+                reader_switch.get_boolean ("screen-reader-enabled");
+            }
         }
 
         public void unexport () {
-            foreach (var client in clients.get_values ()) {
-                if (client.watch != 0) {
-                    GLib.Bus.unwatch_name (client.watch);
-                }
+            if (reader_switch != null) {
+                reader_switch.changed.disconnect (on_switched);
+                reader_switch = null;
             }
-            clients.remove_all ();
+            drop_clients ();
             if (owner != 0) {
                 GLib.Bus.unown_name (owner);
                 owner = 0;
@@ -198,6 +205,25 @@ namespace Polo.Dbus {
                                                               null, on_vanished);
             Logging.scope (LogDomain.POLO).info ("the screen reader (%s) uses the keyboard monitor", sender);
             return client;
+        }
+
+        private void drop_clients () {
+            foreach (var client in clients.get_values ()) {
+                if (client.watch != 0) {
+                    GLib.Bus.unwatch_name (client.watch);
+                }
+            }
+            clients.remove_all ();
+            consumed.remove_all ();
+        }
+
+        /* A screen reader that hangs keeps its bus name and its grabs: turning it off frees the keyboard. */
+        private void on_switched (GLib.Settings settings, string key) {
+            if (clients.size () == 0 || screen_reader_on ()) {
+                return;
+            }
+            drop_clients ();
+            Logging.scope (LogDomain.POLO).info ("the screen reader was turned off: revoked its keyboard grabs");
         }
 
         private void on_vanished (GLib.DBusConnection connection, string name) {
