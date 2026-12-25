@@ -107,7 +107,8 @@ The screen sharing chooser.
 .B org.freedesktop.a11y.Manager
 The keyboard monitor interface of screen readers, answered only for the owner
 of the bus name org.gnome.Orca.KeyboardMonitor while the screen reader is
-turned on.
+turned on (screen\-reader\-enabled, or Orca as MATE's visual assistive
+technology at startup).
 .PP
 For screen sharing and screenshots Polo starts
 .B xdg\-desktop\-portal\-wlr

@@ -12,7 +12,7 @@
  * a grabbed keystroke and a full grab keep keys from the window, and a held
  * grabbed keystroke repeats at the keyboard's delay and rate; a modifier
  * released under a full grab is let go, also when another grab takes its
- * release; and when the reader leaves, its grabs go with it.
+ * release; and when the reader leaves or is turned off, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -425,6 +425,25 @@ main(int argc, char **argv)
 
 	r = start_reader(argv[2], "reader");
 	wait_logged(h, &r, "watch denied");
+	stop_reader(&r);
+
+	/* Turned on only to be admitted and off again, a caller loses the
+	 * keyboard at once, its full grab included. */
+	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
+			    "screen-reader-enabled", "true");
+	r = start_reader(argv[2], "reader");
+	wait_logged(h, &r, "watch ok");
+	tell(&r, "grab\n");
+	wait_logged(h, &r, "grab ok");
+	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
+			    "screen-reader-enabled", "false");
+	window_got(h, 0);
+	tap(h, KEY_A);
+	CHECK(window_got(h, KEY_A),
+	      "a reader turned off kept its grab of the keyboard");
+	pause_ms(h, 100);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	CHECK(!logged(&r, line), "a reader turned off still heard keys");
 	stop_reader(&r);
 
 	harness_set_setting(h, "org.gnome.desktop.a11y.applications",
