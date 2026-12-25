@@ -56,6 +56,8 @@ namespace Polo {
             "/usr/local/bin/mate-mouse-properties",
             "/usr/libexec/mate-settings-daemon",
             "/usr/local/libexec/mate-settings-daemon",
+            "/usr/bin/mate-settings-daemon",
+            "/usr/local/bin/mate-settings-daemon",
             "/usr/bin/caja",
             "/usr/local/bin/caja",
             "/usr/bin/mate-screenshot",
