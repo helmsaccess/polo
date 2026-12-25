@@ -612,7 +612,12 @@ typedef enum {
  * client repeats it). elsewhere marks the release of a key whose press the
  * key filter took, when a popup grab or the lock takes the release or it is
  * dropped under a shortcut inhibitor or an X keyboard grab; the filter's
- * result is then ignored.
+ * result is then ignored. grabbed marks a key pressed or released under a
+ * grab other than the default one (a menu's popup grab), and the release of
+ * a key taken there: the seat asks the filter before libweston sees the
+ * key. A taken key reaches no client, its release included, but changes the
+ * modifier state unless the filter returned
+ * POLO_BACKEND_FILTER_CONSUME_STATE; for a release the result is ignored.
  */
 typedef struct {
 	guint32 time_msec;
@@ -623,6 +628,7 @@ typedef struct {
 	gboolean pressed;
 	gboolean repeated;
 	gboolean elsewhere;
+	gboolean grabbed;
 } PoloBackendKeyEvent;
 
 /* A filter that consumes a press gets its release consumed too. */

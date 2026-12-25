@@ -35,6 +35,9 @@
 
 #define XK_a 0x61
 #define XK_h 0x68
+#define XK_H 0x48
+#define XK_p 0x70
+#define XK_q 0x71
 #define XK_Insert 0xff63
 #define XK_Caps_Lock 0xffe5
 #define XK_F12 0xffc9
@@ -402,7 +405,7 @@ main(int argc, char **argv)
 	char line[128], keygrabs[128];
 	char grabs[8192];
 	int n;
-	int presses, before;
+	int presses, releases, before;
 	long held_ms;
 	struct locker *l;
 	struct harness_window *other;
@@ -762,6 +765,125 @@ main(int argc, char **argv)
 	tap(h, KEY_H);
 	CHECK(window_got(h, KEY_H),
 	      "Insert released under a shortcut inhibitor stayed held");
+
+	/* In a menu, whose popup grab takes the keys past the default grab,
+	 * the reader still hears them and takes its commands, also a letter it
+	 * registered as a modifier. */
+	before = count_logged(&r, "keygrabs ok");
+	snprintf(keygrabs, sizeof keygrabs, "keygrabs %d,%d,%d %d:0\n",
+		 XK_Insert, XK_Caps_Lock, XK_p, XK_F12);
+	tell(&r, keygrabs);
+	wait_count(h, &r, "keygrabs ok", before + 1);
+	pause_ms(h, 600);
+	menu_open(h, w, &menu);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	before = count_logged(&r, line);
+	snprintf(line, sizeof line, "key 1 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	releases = count_logged(&r, line);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	window_got(h, 0);
+	tap(h, KEY_A);
+	wait_count(h, &r, line, before + 1);
+	CHECK(window_got(h, KEY_A), "watching took the key from the menu");
+	snprintf(line, sizeof line, "key 1 0 %d %d %d", XK_a, 'a', KEY_A + 8);
+	wait_count(h, &r, line, releases + 1);
+	pause_ms(h, 100);
+	CHECK(count_logged(&r, line) == releases + 1,
+	      "the reader heard the release of A in a menu twice");
+	pause_ms(h, 500);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_p, 'p', KEY_P + 8);
+	before = count_logged(&r, line);
+	window_got(h, 0);
+	tap(h, KEY_P);
+	CHECK(!window_got(h, KEY_P),
+	      "a letter the reader registered reached the menu");
+	wait_count(h, &r, line, before + 1);
+	pause_ms(h, 600);
+	/* A modifier pressed with the reader's modifier is taken, and still
+	 * counts for the next key. */
+	snprintf(line, sizeof line, "key 0 1 %d %d %d", XK_H, 'H', KEY_H + 8);
+	before = count_logged(&r, line);
+	harness_key(h, KEY_INSERT, true);
+	harness_key(h, KEY_LEFTSHIFT, true);
+	window_got(h, 0);
+	tap(h, KEY_H);
+	CHECK(!window_got(h, KEY_H), "Insert+Shift+H reached the menu");
+	harness_key(h, KEY_LEFTSHIFT, false);
+	harness_key(h, KEY_INSERT, false);
+	wait_count(h, &r, line, before + 1);
+	pause_ms(h, 600);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_h, 'h', KEY_H + 8);
+	before = count_logged(&r, line);
+	harness_key(h, KEY_INSERT, true);
+	window_got(h, 0);
+	tap(h, KEY_H);
+	CHECK(!window_got(h, KEY_H),
+	      "a key pressed with the reader's modifier reached the menu");
+	harness_key(h, KEY_INSERT, false);
+	pause_ms(h, 50);
+	wait_count(h, &r, line, before + 1);
+	CHECK(!window_got(h, KEY_INSERT),
+	      "the release of the reader's modifier reached the menu");
+	pause_ms(h, 600);
+	tap(h, KEY_CAPSLOCK);
+	CHECK(!window_got(h, KEY_CAPSLOCK) && !(h->mods_locked & LOCK_MASK),
+	      "a lone press of the reader's Caps Lock locked in a menu (0x%x)",
+	      h->mods_locked);
+	pause_ms(h, 600);
+	tap(h, KEY_CAPSLOCK);
+	tap(h, KEY_CAPSLOCK);
+	CHECK(h->mods_locked & LOCK_MASK,
+	      "a second press of the reader's Caps Lock did not lock in a "
+	      "menu");
+	pause_ms(h, 600);
+	tap(h, KEY_CAPSLOCK);
+	tap(h, KEY_CAPSLOCK);
+	CHECK(!(h->mods_locked & LOCK_MASK),
+	      "Caps Lock did not unlock in a menu");
+	/* A shortcut inhibitor on the menu keeps the keys for the menu. */
+	inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+		inhibit_manager, menu.surface, h->seat);
+	harness_roundtrip(h);
+	snprintf(line, sizeof line, "key 0 0 %d %d %d", XK_Insert, 0,
+		 KEY_INSERT + 8);
+	before = count_logged(&r, line);
+	window_got(h, 0);
+	tap(h, KEY_INSERT);
+	CHECK(window_got(h, KEY_INSERT),
+	      "Insert under the menu's shortcut inhibitor did not reach it");
+	pause_ms(h, 100);
+	CHECK(count_logged(&r, line) == before,
+	      "the reader heard a key under the menu's shortcut inhibitor");
+	zwp_keyboard_shortcuts_inhibitor_v1_destroy(inhibitor);
+	harness_roundtrip(h);
+	pause_ms(h, 600);
+	/* A key taken in the menu and released after it closed is let go,
+	 * reported once and kept from the window. */
+	snprintf(line, sizeof line, "key 1 0 %d %d %d", XK_Insert, 0,
+		 KEY_INSERT + 8);
+	releases = count_logged(&r, line);
+	harness_key(h, KEY_INSERT, true);
+	menu_close(h, &menu);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window did not get focus back from the menu");
+	window_got(h, 0);
+	harness_key(h, KEY_INSERT, false);
+	pause_ms(h, 100);
+	CHECK(!window_got(h, KEY_INSERT),
+	      "the release of a key taken in a menu reached the window");
+	CHECK(count_logged(&r, line) == releases + 1,
+	      "the reader heard the release of Insert %d times, not once",
+	      count_logged(&r, line) - releases);
+	pause_ms(h, 500);
+	window_got(h, 0);
+	tap(h, KEY_H);
+	CHECK(window_got(h, KEY_H), "a key taken in a menu stayed held");
+
+	before = count_logged(&r, "keygrabs ok");
+	snprintf(keygrabs, sizeof keygrabs, "keygrabs %d,%d %d:0\n", XK_Insert,
+		 XK_Caps_Lock, XK_F12);
+	tell(&r, keygrabs);
+	wait_count(h, &r, "keygrabs ok", before + 1);
 
 	stop_reader(&r);
 	pause_ms(h, 300);
