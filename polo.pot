@@ -1343,6 +1343,16 @@ msgstr ""
 msgid "The screen is not locked: no screen locker could be started."
 msgstr ""
 
+#: src/protocols/session-lock.vala:189
+msgid ""
+"The screen locker stopped.\n"
+"Press Enter to start it again."
+msgstr ""
+
+#: src/protocols/session-lock.vala:190
+msgid "The screen locker stopped."
+msgstr ""
+
 #: src/session/phases.vala:289
 msgid "The panel keeps crashing, so it will not be restarted."
 msgstr ""

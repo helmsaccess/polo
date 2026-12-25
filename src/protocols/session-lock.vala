@@ -166,7 +166,9 @@ namespace Polo.Protocols {
                     break;
                 case Backend.LockState.ABANDONED:
                     Logging.scope (LogDomain.POLO).warning ("the screen locker went away; the session stays locked");
-                    show_prompt (locker_argv () != null);
+                    bool can_restart = locker_argv () != null;
+                    show_prompt (can_restart);
+                    tell (prompt_text (can_restart).replace ("\n", " "));
                     break;
                 case Backend.LockState.UNLOCKED:
                     hide_prompt ();
@@ -183,10 +185,14 @@ namespace Polo.Protocols {
             }
         }
 
+        private static string prompt_text (bool can_restart) {
+            return can_restart ? _("The screen locker stopped.\nPress Enter to start it again.")
+                               : _("The screen locker stopped.");
+        }
+
         private void show_prompt (bool can_restart) {
             hide_prompt ();
-            string text = can_restart ? "The screen locker stopped.\nPress Enter to start it again."
-                                      : "The screen locker stopped.";
+            string text = prompt_text (can_restart);
             int width, height;
             Marco.label_size (text, null, out width, out height);
             prompt = new Backend.PixelBuffer (server, width, height, 1);

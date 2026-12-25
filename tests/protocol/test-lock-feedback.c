@@ -2,9 +2,9 @@
  * Copyright 2026 Emanuel Helms
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * argv[2]: fake-shell-ui. A lock request that finds no locker shows a
- * message OSD, which the shell UI announces to the screen reader: the
- * failure is otherwise only logged.
+ * argv[2]: fake-shell-ui. A lock request that finds no locker, and a
+ * locker that goes away, show a message OSD, which the shell UI announces
+ * to the screen reader: neither is otherwise heard.
  */
 #include <errno.h>
 #include <stdio.h>
@@ -89,6 +89,25 @@ main(int argc, char **argv)
 			  "be started. -1"),
 	      "a lock request without a locker showed no OSD");
 	CHECK(strcmp(state(h), "unlocked") == 0, "locked without a locker");
+
+	struct locker *l = locker_new(h);
+
+	locker_lock(l);
+	CHECK(wait_locked(h, l), "the session did not lock");
+	locker_free(l);
+	CHECK(wait_state(h, NULL, "abandoned"), "the killed locker unlocked");
+	CHECK(wait_logged(h,
+			  "show_osd 3 none dialog-warning-symbolic The "
+			  "screen locker stopped. -1"),
+	      "a locker that went away showed no OSD");
+
+	l = locker_new(h);
+	locker_lock(l);
+	CHECK(wait_locked(h, l), "no locked event for cleanup");
+	unlock(h, l);
+	CHECK(count_logged("show_osd 3 none dialog-warning-symbolic The "
+			   "screen locker stopped. -1") == 1,
+	      "the OSD for the stopped locker came more than once");
 
 	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
 	unlink(log_path);
