@@ -540,6 +540,10 @@ polo_backend_server_zoom_to(PoloBackendServer *server, double x, double y);
 typedef enum {
 	POLO_BACKEND_FILTER_PASS,
 	POLO_BACKEND_FILTER_CONSUME,
+	/* Consume the key and keep it out of the XKB state and the modifiers
+	 * sent to clients, so a lone Caps Lock does not lock. Key filters
+	 * only. */
+	POLO_BACKEND_FILTER_CONSUME_STATE,
 } PoloBackendFilterResult;
 
 /*

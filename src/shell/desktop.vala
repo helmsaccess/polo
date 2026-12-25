@@ -1113,8 +1113,11 @@ namespace Polo.Shell {
         public Dbus.KeyboardMonitor? keyboard_monitor = null;
 
         private Backend.FilterResult on_key (Backend.Seat seat, Backend.KeyEvent event) {
-            if (keyboard_monitor != null && keyboard_monitor.filter (event) == Backend.FilterResult.CONSUME) {
-                return Backend.FilterResult.CONSUME;
+            if (keyboard_monitor != null) {
+                var taken = keyboard_monitor.filter (event);
+                if (taken != Backend.FilterResult.PASS) {
+                    return taken;
+                }
             }
             locate_pointer.key (event);
             bool locked = server.get_lock_state () != Backend.LockState.UNLOCKED;

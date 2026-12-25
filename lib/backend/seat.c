@@ -765,15 +765,21 @@ filter_key(struct weston_keyboard_grab *grab,
 		PoloBackendFilterResult result =
 			self->key_filter(self, &ev, self->key_filter_data);
 
-		if (ev.pressed && result == POLO_BACKEND_FILTER_CONSUME) {
+		if (ev.pressed && result != POLO_BACKEND_FILTER_PASS) {
+			if (result == POLO_BACKEND_FILTER_CONSUME_STATE)
+				keyboard->skip_key_state_update = true;
 			if (self->n_consumed_keys < 16)
 				self->consumed_keys[self->n_consumed_keys++] =
 					event->key;
 			forget_held_key(keyboard, event->key);
 			return;
 		}
-		if (!ev.pressed && take_consumed(self, event->key))
+		/* Only a release whose press was kept out keeps out too. */
+		if (!ev.pressed && take_consumed(self, event->key)) {
+			if (result == POLO_BACKEND_FILTER_CONSUME_STATE)
+				keyboard->skip_key_state_update = true;
 			return;
+		}
 	}
 
 	if (polo_text_seat_key(self->text, event))
