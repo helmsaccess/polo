@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <linux/input.h>
 
@@ -24,6 +25,11 @@ struct locker {
 	struct wl_compositor *compositor;
 	struct wl_shm *shm;
 	struct wl_output *output;
+	struct wl_seat *seat;
+	struct wl_keyboard *keyboard;
+	/* What the lock surface's keyboard got (locker_keyboard ()). */
+	uint32_t last_key;
+	uint32_t mods_locked;
 	struct ext_session_lock_v1 *lock;
 	bool locked;
 	bool finished;
@@ -58,6 +64,9 @@ locker_global(void *data, struct wl_registry *registry, uint32_t name,
 	else if (strcmp(interface, wl_output_interface.name) == 0 && !l->output)
 		l->output = wl_registry_bind(registry, name,
 					     &wl_output_interface, 1);
+	else if (strcmp(interface, wl_seat_interface.name) == 0 && !l->seat)
+		l->seat =
+			wl_registry_bind(registry, name, &wl_seat_interface, 1);
 }
 
 static inline void
@@ -129,8 +138,10 @@ locker_lock(struct locker *l)
 static inline void
 locker_free(struct locker *l)
 {
-	void *proxies[] = { l->lock,       l->output,  l->shm,
-			    l->compositor, l->manager, l->registry };
+	void *proxies[] = {
+		l->keyboard, l->seat,       l->lock,    l->output,
+		l->shm,      l->compositor, l->manager, l->registry
+	};
 
 	for (int i = l->n_owned - 1; i >= 0; i--)
 		wl_proxy_destroy(l->owned[i]);
@@ -140,6 +151,82 @@ locker_free(struct locker *l)
 	}
 	wl_display_disconnect(l->display);
 	free(l);
+}
+
+static inline void
+locker_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format,
+	      int32_t fd, uint32_t size)
+{
+	close(fd);
+}
+
+static inline void
+locker_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+	     struct wl_surface *surface, struct wl_array *keys)
+{
+}
+
+static inline void
+locker_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+	     struct wl_surface *surface)
+{
+}
+
+static inline void
+locker_key(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+	   uint32_t time, uint32_t key, uint32_t key_state)
+{
+	if (key_state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		((struct locker *)data)->last_key = key;
+}
+
+static inline void
+locker_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+		 uint32_t depressed, uint32_t latched, uint32_t locked,
+		 uint32_t group)
+{
+	((struct locker *)data)->mods_locked = locked;
+}
+
+static inline void
+locker_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate,
+		   int32_t delay)
+{
+}
+
+static const struct wl_keyboard_listener locker_keyboard_listener = {
+	locker_keymap, locker_enter,	 locker_leave,
+	locker_key,    locker_modifiers, locker_repeat_info,
+};
+
+/* A lock surface with a keyboard, after locker_lock () and the locked
+ * event. */
+static inline void
+locker_keyboard(struct locker *l)
+{
+	struct wl_surface *surface =
+		wl_compositor_create_surface(l->compositor);
+	struct ext_session_lock_surface_v1 *lock_surface =
+		ext_session_lock_v1_get_lock_surface(l->lock, surface,
+						     l->output);
+
+	CHECK(l->seat, "the locker has no seat");
+	own(l, surface);
+	own(l, lock_surface);
+	ext_session_lock_surface_v1_add_listener(lock_surface,
+						 &surface_listener, l);
+	wl_display_roundtrip(l->display);
+	CHECK(l->configured, "the lock surface was not configured");
+	ext_session_lock_surface_v1_ack_configure(lock_surface, l->serial);
+	struct wl_buffer *buffer =
+		harness_buffer_create(l->shm, l->width, l->height);
+
+	own(l, buffer);
+	wl_surface_attach(surface, buffer, 0, 0);
+	wl_surface_commit(surface);
+	l->keyboard = wl_seat_get_keyboard(l->seat);
+	wl_keyboard_add_listener(l->keyboard, &locker_keyboard_listener, l);
+	wl_display_roundtrip(l->display);
 }
 
 static inline const char *

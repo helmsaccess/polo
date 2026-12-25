@@ -1135,9 +1135,10 @@ namespace Polo.Shell {
 
         private Backend.FilterResult on_key (Backend.Seat seat, Backend.KeyEvent event) {
             bool locked = server.get_lock_state () != Backend.LockState.UNLOCKED;
-            /* Only the monitor takes keys the seat repeats or a popup grab would take, and only it keeps
-             * track of held keys; a release taken elsewhere still ends the screen-reader key. */
-            if (event.repeated || event.elsewhere || event.grabbed) {
+            /* Only the monitor takes keys the seat repeats or a popup grab would take, keeps track of held
+             * keys and keeps the reader's modifier from the lock screen; a release taken elsewhere still ends
+             * the screen-reader key. */
+            if (event.repeated || event.elsewhere || event.grabbed || event.locked) {
                 if (event.elsewhere && media_keys != null && is_reader_key (event, locked)) {
                     return media_keys.filter (event, locked);
                 }

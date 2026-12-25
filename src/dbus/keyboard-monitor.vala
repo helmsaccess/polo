@@ -78,6 +78,9 @@ namespace Polo.Dbus {
         private const int64 NOTICE_INTERVAL_SECONDS = 300;
         private uint notice_timer = 0;
         private int64 last_notice_us = 0;
+        /* The last press filter_locked () kept from the lock screen. */
+        private uint32 locked_lone = 0;
+        private int64 locked_lone_ms = 0;
 
         /* Whether the at-visual settings named Orca at startup when Polo started: the session reads them
          * only at login. */
@@ -415,6 +418,9 @@ namespace Polo.Dbus {
         }
 
         public Backend.FilterResult filter (Backend.KeyEvent event) {
+            if (event.locked) {
+                return filter_locked (event);
+            }
             if (event.repeated) {
                 return filter_repeat (event);
             }
@@ -462,6 +468,30 @@ namespace Polo.Dbus {
             }
             emit (tell, told);
             return result;
+        }
+
+        /*
+         * While locked, keys other than media keys go to the lock screen and not through here, but a press
+         * of a modifier the reader registered (the seat asks only for Caps Lock, Insert and KP_Insert) is
+         * kept from the lock screen, Caps Lock without locking, so that a reflexive reader command neither
+         * types into the password field nor changes the password typed next. A second press within
+         * DOUBLE_PRESS_MS of the first passes, so that Caps Lock can still be locked. Unlike outside the lock
+         * this is measured from press to press, and keys between are not seen here: two reader commands
+         * within DOUBLE_PRESS_MS also lock Caps Lock. Nothing about these presses is sent to any client.
+         */
+        private Backend.FilterResult filter_locked (Backend.KeyEvent event) {
+            bool registered = false;
+            foreach (var client in clients.get_values ()) {
+                registered |= has (client.modifiers, event.keysym);
+            }
+            if (!registered) {
+                return Backend.FilterResult.PASS;
+            }
+            int64 now_ms = GLib.get_monotonic_time () / 1000;
+            bool second = locked_lone == event.keysym && now_ms - locked_lone_ms < DOUBLE_PRESS_MS;
+            locked_lone = second ? 0 : event.keysym;
+            locked_lone_ms = now_ms;
+            return second ? Backend.FilterResult.PASS : Backend.FilterResult.CONSUME_STATE;
         }
 
         /* The seat repeats a key while it is held after the press got CONSUME_REPEAT. */

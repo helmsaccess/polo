@@ -618,6 +618,9 @@ typedef enum {
  * key. A taken key reaches no client, its release included, but changes the
  * modifier state unless the filter returned
  * POLO_BACKEND_FILTER_CONSUME_STATE; for a release the result is ignored.
+ * locked marks a press of Caps Lock, Insert or KP_Insert while the session
+ * is locked: the filter may keep it from the lock surface, but must not pass
+ * it on.
  */
 typedef struct {
 	guint32 time_msec;
@@ -629,6 +632,7 @@ typedef struct {
 	gboolean repeated;
 	gboolean elsewhere;
 	gboolean grabbed;
+	gboolean locked;
 } PoloBackendKeyEvent;
 
 /* A filter that consumes a press gets its release consumed too. */

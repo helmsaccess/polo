@@ -285,6 +285,8 @@ namespace Polo {
             public bool elsewhere;
             /* A key under a popup grab, or a taken one's release; a taken press keeps its release out too. */
             public bool grabbed;
+            /* Caps Lock, Insert or KP_Insert pressed while locked; nothing may hear it. */
+            public bool locked;
         }
 
         [CCode (cname = "PoloBackendKeyFilter", has_target = true)]

@@ -198,6 +198,21 @@ count_logged(struct reader *r, const char *line)
 	return n;
 }
 
+/* KeyEvents the reader logged. */
+static int
+count_keys(struct reader *r)
+{
+	FILE *file = fopen(r->log, "r");
+	char buf[256];
+	int n = 0;
+
+	while (file && fgets(buf, sizeof buf, file))
+		n += strncmp(buf, "key ", 4) == 0;
+	if (file)
+		fclose(file);
+	return n;
+}
+
 static void
 wait_count(struct harness *h, struct reader *r, const char *line, int n)
 {
@@ -723,6 +738,63 @@ main(int argc, char **argv)
 	tap(h, KEY_CAPSLOCK);
 	CHECK(!(h->mods_locked & LOCK_MASK),
 	      "a second press of the reader's Caps Lock did not unlock");
+
+	/* While locked a lone press of the reader's modifier reaches neither
+	 * the lock surface nor the reader, and Caps Lock does not lock; a
+	 * second press passes, other keys reach the lock surface. */
+	pause_ms(h, 600);
+	l = locker_new(h);
+	locker_lock(l);
+	CHECK(wait_locked(h, l), "the session did not lock");
+	locker_keyboard(l);
+	pump(h, l);
+	before = count_keys(&r);
+	l->last_key = 0;
+	tap(h, KEY_CAPSLOCK);
+	pump(h, l);
+	CHECK(l->last_key != KEY_CAPSLOCK && !(l->mods_locked & LOCK_MASK),
+	      "a lone press of the reader's Caps Lock reached the lock "
+	      "surface (key %u, locked 0x%x)",
+	      l->last_key, l->mods_locked);
+	tap(h, KEY_CAPSLOCK);
+	pump(h, l);
+	CHECK(l->last_key == KEY_CAPSLOCK && (l->mods_locked & LOCK_MASK),
+	      "a second press of Caps Lock did not lock at the lock screen");
+	pause_ms(h, 600);
+	tap(h, KEY_CAPSLOCK);
+	tap(h, KEY_CAPSLOCK);
+	pump(h, l);
+	CHECK(!(l->mods_locked & LOCK_MASK),
+	      "a second press of Caps Lock did not unlock at the lock screen");
+	pause_ms(h, 600);
+	l->last_key = 0;
+	tap(h, KEY_INSERT);
+	pump(h, l);
+	CHECK(l->last_key != KEY_INSERT,
+	      "a lone press of the reader's Insert reached the lock surface");
+	tap(h, KEY_A);
+	pump(h, l);
+	CHECK(l->last_key == KEY_A, "a letter did not reach the lock surface");
+	pause_ms(h, 100);
+	CHECK(count_keys(&r) == before, "the reader heard %d keys while locked",
+	      count_keys(&r) - before);
+
+	/* The release of a lone Caps Lock pressed while locked is kept back
+	 * also when it comes after the unlock. */
+	pause_ms(h, 600);
+	harness_key(h, KEY_CAPSLOCK, true);
+	pump(h, l);
+	unlock(h, l);
+	pause_ms(h, 100);
+	h->last_key = 0;
+	harness_key(h, KEY_CAPSLOCK, false);
+	pause_ms(h, 100);
+	CHECK(!window_got(h, KEY_CAPSLOCK) && count_keys(&r) == before,
+	      "the release of Caps Lock pressed while locked reached the "
+	      "window or the reader (%d keys)",
+	      count_keys(&r) - before);
+	CHECK(!(h->mods_locked & LOCK_MASK),
+	      "Caps Lock pressed while locked locked after the unlock");
 
 	pause_ms(h, 600);
 	tap(h, KEY_F12);
