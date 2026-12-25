@@ -1348,6 +1348,22 @@ msgstr ""
 msgid "%s keeps crashing, so it will not be restarted."
 msgstr ""
 
+#: src/shell/magnifier.vala:110
+msgid "Magnifier off"
+msgstr ""
+
+#. Translators: %s is the zoom factor, such as 2 or 1.5.
+#: src/shell/magnifier.vala:113
+#, c-format
+msgid "Zoom %s×"
+msgstr ""
+
+#. Translators: %s is the zoom factor, such as 2 or 1.5.
+#: src/shell/magnifier.vala:116
+#, c-format
+msgid "Magnifier on, zoom %s×"
+msgstr ""
+
 #: src/shell/share-chooser.vala:38
 msgid "Choose what to share"
 msgstr ""

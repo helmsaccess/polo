@@ -7,7 +7,8 @@
  * org.gnome.desktop.a11y.magnifier mag-factor is the scale, and
  * org.mate.polo.keybindings has keys to toggle it and to zoom in and out.
  * It follows the pointer, and the focused window unless focus-tracking is
- * none.
+ * none. Turning it on or off and changing the factor while it is on show a
+ * message OSD, which the shell UI also announces to the screen reader.
  */
 
 namespace Polo.Shell {
@@ -28,6 +29,9 @@ namespace Polo.Shell {
         private GLib.Settings? apps = null;
         private GLib.Settings? magnifier = null;
         private GLib.Settings? keys = null;
+        /* The state at the last apply (); null before the first. */
+        private bool? was_enabled = null;
+        private double was_factor = 1.0;
 
         public Magnifier (Backend.Server server, Policy.Model model, Input.Bindings bindings) {
             this.server = server;
@@ -89,7 +93,31 @@ namespace Polo.Shell {
         }
 
         private void apply () {
-            server.set_zoom (enabled () ? factor () : 1.0);
+            bool on = enabled ();
+            double scale = factor ();
+            server.set_zoom (on ? scale : 1.0);
+            if (was_enabled != null && (on != was_enabled || (on && scale != was_factor))) {
+                announce (on, on == was_enabled, scale);
+            }
+            was_enabled = on;
+            was_factor = scale;
+        }
+
+        /* A change of the zoom is otherwise silent: say what it is now. */
+        private void announce (bool on, bool factor_only, double scale) {
+            string text;
+            if (!on) {
+                text = _("Magnifier off");
+            } else if (factor_only) {
+                /* Translators: %s is the zoom factor, such as 2 or 1.5. */
+                text = _("Zoom %s×").printf ("%g".printf (scale));
+            } else {
+                /* Translators: %s is the zoom factor, such as 2 or 1.5. */
+                text = _("Magnifier on, zoom %s×").printf ("%g".printf (scale));
+            }
+            bool smaller = !on || (factor_only && scale < was_factor);
+            server.get_shell_ui ().show_osd (Backend.OsdKind.MESSAGE, null,
+                                             smaller ? "zoom-out-symbolic" : "zoom-in-symbolic", text, -1);
         }
 
         private void toggle () {

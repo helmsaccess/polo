@@ -477,6 +477,12 @@ foreach mode : ['pixman', 'gl', 'hidpi']
     timeout: 60,
   )
 endforeach
+test('magnifier-announce', executable('test-magnifier-announce', 'test-magnifier-announce.c', dependencies: harness_dep),
+  args: [polo_exe, fake_shell_ui],
+  env: magic_lamp_env,
+  suite: 'protocol',
+  timeout: 60,
+)
 fractional_scale_exe = executable('test-fractional-scale', 'test-fractional-scale.c', dependencies: harness_dep)
 foreach scale : ['1', '2']
   test(scale == '1' ? 'fractional-scale' : 'fractional-scale-hidpi', fractional_scale_exe,
