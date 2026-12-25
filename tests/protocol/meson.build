@@ -170,6 +170,13 @@ test('lock-feedback', executable('test-lock-feedback', 'test-lock-feedback.c', d
   suite: 'protocol',
   timeout: 60,
 )
+test('lock-screensaver',
+  executable('test-lock-screensaver', 'test-lock-screensaver.c', dependencies: [harness_dep, dependency('gio-2.0')]),
+  args: [polo_exe, fake_shell_ui],
+  env: protocol_test_env,
+  suite: 'protocol',
+  timeout: 60,
+)
 test('media-keys-osd', executable('test-media-keys', 'test-media-keys.c', dependencies: harness_dep),
   args: [polo_exe, fake_shell_ui],
   env: protocol_test_env,

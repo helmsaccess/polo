@@ -1331,25 +1331,29 @@ msgstr ""
 msgid "- the MATE Wayland compositor and session"
 msgstr ""
 
-#: src/protocols/session-lock.vala:110
+#: src/protocols/session-lock.vala:123
+msgid "The screen is not locked: the screen saver did not lock it."
+msgstr ""
+
+#: src/protocols/session-lock.vala:128
 msgid "The screen may not be locked: the screen saver did not answer."
 msgstr ""
 
-#: src/protocols/session-lock.vala:112
+#: src/protocols/session-lock.vala:130
 msgid "The screen is not locked: the screen saver reported an error."
 msgstr ""
 
-#: src/protocols/session-lock.vala:121
+#: src/protocols/session-lock.vala:139
 msgid "The screen is not locked: no screen locker could be started."
 msgstr ""
 
-#: src/protocols/session-lock.vala:189
+#: src/protocols/session-lock.vala:207
 msgid ""
 "The screen locker stopped.\n"
 "Press Enter to start it again."
 msgstr ""
 
-#: src/protocols/session-lock.vala:190
+#: src/protocols/session-lock.vala:208
 msgid "The screen locker stopped."
 msgstr ""
 

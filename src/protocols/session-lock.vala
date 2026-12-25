@@ -89,6 +89,23 @@ namespace Polo.Protocols {
             }
         }
 
+        /* mate-screensaver never replies to Lock: it locks while it handles the call, so GetActive,
+         * which it handles next, tells whether it did. It stays inactive when the administrator
+         * disabled locking. When it cannot grab the keyboard and pointer, it retries for about
+         * 12 s inside the Lock handler, so GetActive times out first. */
+        private async bool screensaver_lock () throws GLib.Error {
+            var bus = yield GLib.Bus.get (GLib.BusType.SESSION, cancellable);
+            var request = new GLib.DBusMessage.method_call (SCREENSAVER, SCREENSAVER_PATH, SCREENSAVER, "Lock");
+            request.set_flags (GLib.DBusMessageFlags.NO_REPLY_EXPECTED);
+            bus.send_message (request, GLib.DBusSendMessageFlags.NONE, null);
+            var reply = yield bus.call (SCREENSAVER, SCREENSAVER_PATH, SCREENSAVER, "GetActive", null,
+                                        new GLib.VariantType ("(b)"), GLib.DBusCallFlags.NONE, 5000,
+                                        cancellable);
+            bool active;
+            reply.get ("(b)", out active);
+            return active;
+        }
+
         public async void lock_screen () {
             unowned LogScope log = Logging.scope (LogDomain.POLO);
             if (server.get_lock_state () != Backend.LockState.UNLOCKED) {
@@ -101,9 +118,10 @@ namespace Polo.Protocols {
             }
             if (screensaver) {
                 try {
-                    var bus = yield GLib.Bus.get (GLib.BusType.SESSION, cancellable);
-                    yield bus.call (SCREENSAVER, SCREENSAVER_PATH, SCREENSAVER, "Lock", null, null,
-                                    GLib.DBusCallFlags.NONE, 5000, cancellable);
+                    if (!yield screensaver_lock ()) {
+                        log.warning ("Couldn't lock screen: mate-screensaver is not active after Lock");
+                        tell (_("The screen is not locked: the screen saver did not lock it."));
+                    }
                 } catch (GLib.Error e) {
                     log.warning ("Couldn't lock screen: %s", e.message);
                     if (e is GLib.IOError.TIMED_OUT) {
