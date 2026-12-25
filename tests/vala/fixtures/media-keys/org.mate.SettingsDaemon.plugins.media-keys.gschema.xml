@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- mate-settings-daemon 1.28's media-keys keys that the test binds, with their defaults. -->
+<!-- mate-settings-daemon 1.28's media-keys keys that the tests bind, with their defaults. -->
 <schemalist>
   <schema id="org.mate.SettingsDaemon.plugins.media-keys" path="/org/mate/settings-daemon/plugins/media-keys/">
     <key name="enable-osd" type="b"><default>true</default></key>
@@ -18,5 +18,6 @@
     <key name="help" type="s"><default>''</default></key>
     <key name="play" type="s"><default>'XF86AudioPlay'</default></key>
     <key name="logout" type="s"><default>''</default></key>
+    <key name="screenreader" type="s"><default>'&lt;Alt&gt;&lt;Mod4&gt;s'</default></key>
   </schema>
 </schemalist>

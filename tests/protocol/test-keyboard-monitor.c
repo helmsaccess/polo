@@ -13,6 +13,9 @@
  * grabbed keystroke repeats at the keyboard's delay and rate; a modifier
  * released under a full grab is let go, also when another grab takes its
  * release; and when the reader leaves or is turned off, its grabs go with it.
+ * The screen-reader key (Alt+Super+S) acts before the reader and Polo's
+ * grabs: it turns a hung reader (SIGSTOP) with a full grab off, and works
+ * while the window switcher is open, which stays open.
  *
  * With FAKE-SHELL-UI it checks only that a reader refused because the
  * setting is off gets a message OSD, which the shell UI announces, once,
@@ -276,6 +279,26 @@ tap(struct harness *h, uint32_t key)
 	harness_key(h, key, true);
 	harness_key(h, key, false);
 	pause_ms(h, 30);
+}
+
+static void
+reader_key(struct harness *h)
+{
+	harness_key(h, KEY_LEFTMETA, true);
+	harness_key(h, KEY_LEFTALT, true);
+	tap(h, KEY_S);
+	harness_key(h, KEY_LEFTALT, false);
+	harness_key(h, KEY_LEFTMETA, false);
+	pause_ms(h, 30);
+}
+
+static bool
+reader_on(struct harness *h)
+{
+	return strcmp(harness_get_setting(h,
+					  "org.gnome.desktop.a11y.applications",
+					  "screen-reader-enabled"),
+		      "true") == 0;
 }
 
 static bool
@@ -548,6 +571,7 @@ main(int argc, char **argv)
 	long held_ms;
 	struct locker *l;
 	struct harness_window *other;
+	bool was_on;
 	struct wl_registry *registry;
 	struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor;
 	struct menu menu;
@@ -1101,6 +1125,46 @@ main(int argc, char **argv)
 	CHECK(window_got(h, KEY_F12),
 	      "the reader's keystroke grab outlived it");
 
+	r = start_reader(argv[2], "reader");
+	wait_logged(h, &r, "watch ok");
+	tell(&r, "grab\n");
+	wait_logged(h, &r, "grab ok");
+	kill(r.pid, SIGSTOP);
+	tap(h, KEY_B);
+	CHECK(!window_got(h, KEY_B), "a full grab let a key reach the window");
+	reader_key(h);
+	CHECK(!reader_on(h),
+	      "the screen-reader key did not turn off a hung reader");
+	tap(h, KEY_C);
+	CHECK(window_got(h, KEY_C),
+	      "a hung reader kept its full grab after it was turned off");
+	kill(r.pid, SIGKILL);
+	waitpid(r.pid, NULL, 0);
+	close(r.commands);
+	reader_pid = 0;
+
+	other = harness_window_create(h, 300, 200, "other");
+	harness_wait_frame(h, other->surface);
+	CHECK(h->keyboard_focus == other->surface,
+	      "the new window is not focused");
+	was_on = reader_on(h);
+	harness_key(h, KEY_LEFTALT, true);
+	tap(h, KEY_TAB);
+	CHECK(h->keyboard_focus == other->surface,
+	      "Alt+Tab switched before Alt was released");
+	harness_key(h, KEY_LEFTMETA, true);
+	tap(h, KEY_S);
+	harness_key(h, KEY_LEFTMETA, false);
+	CHECK(h->keyboard_focus == other->surface,
+	      "the switcher ended on the screen-reader key");
+	CHECK(reader_on(h) != was_on,
+	      "the screen-reader key did not act in the window switcher");
+	harness_key(h, KEY_LEFTALT, false);
+	pause_ms(h, 100);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window switcher did not stay open through the key");
+
+	harness_window_destroy(other);
 	zwp_keyboard_shortcuts_inhibit_manager_v1_destroy(inhibit_manager);
 	harness_window_destroy(w);
 	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
