@@ -11,6 +11,8 @@
  * mutter and KWin: Orca may replace its command line, which then names no
  * program. A client that no longer owns the name, or whose screen reader is
  * turned off, loses its watch and grabs.
+ * The session starts Orca from the at-visual settings at login only, so they
+ * count only if they named Orca when Polo started.
  *
  * A key the monitor takes never reaches a client, so no client repeats it;
  * the seat repeats it instead (PoloBackendKeyEvent.repeated), and the
@@ -77,8 +79,13 @@ namespace Polo.Dbus {
         private uint notice_timer = 0;
         private int64 last_notice_us = 0;
 
+        /* Whether the at-visual settings named Orca at startup when Polo started: the session reads them
+         * only at login. */
+        private bool at_visual_at_login;
+
         public KeyboardMonitor (GLib.DBusConnection connection) {
             this.connection = connection;
+            at_visual_at_login = at_visual_on ();
         }
 
         public void export () throws GLib.Error {
@@ -152,7 +159,7 @@ namespace Polo.Dbus {
 
         /* ---- Who may ask ------------------------------------------------- */
 
-        private static bool screen_reader_on () {
+        private bool screen_reader_on () {
             var source = GLib.SettingsSchemaSource.get_default ();
             if (source == null) {
                 return false;
@@ -162,7 +169,12 @@ namespace Polo.Dbus {
                 new GLib.Settings.full (gnome, null, null).get_boolean ("screen-reader-enabled")) {
                 return true;
             }
-            var mate = source.lookup (MATE_AT_VISUAL, true);
+            return at_visual_at_login && at_visual_on ();
+        }
+
+        private static bool at_visual_on () {
+            var source = GLib.SettingsSchemaSource.get_default ();
+            var mate = source != null ? source.lookup (MATE_AT_VISUAL, true) : null;
             if (mate != null && mate.has_key ("startup") && mate.has_key ("exec")) {
                 var settings = new GLib.Settings.full (mate, null, null);
                 return settings.get_boolean ("startup") &&
@@ -230,8 +242,8 @@ namespace Polo.Dbus {
                     }
                     refused.insert (seen, true);
                     /* A screen reader started by hand gets no keys: say why where its user can look. The
-                     * error names the setting to turn on; MATE's at-visual setting would admit it too. Calls
-                     * of a reader that lost the keyboard as the setting was turned off are no news. */
+                     * error names the setting to turn on. Calls of a reader that lost the keyboard as the
+                     * setting was turned off are no news. */
                     if (why == READER_OFF && method == "WatchKeyboard") {
                         Logging.scope (LogDomain.POLO).warning ("refused the keyboard monitor to %s: %s", sender, why);
                     } else {
