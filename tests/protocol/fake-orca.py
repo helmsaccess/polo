@@ -9,6 +9,7 @@ libatspi's a11y manager device uses it, for test-keyboard-monitor.
 It takes the bus name NAME, org.gnome.Orca.KeyboardMonitor unless given
 ("-" takes none), and watches the keyboard, then reads commands from stdin,
 one a line: grab, ungrab, watch, unwatch, release (gives the bus name up),
+request (takes it again),
 "keygrabs MODIFIER,... KEYSYM:MASK,..." (either list may be "-"), quit.
 LOG gets "watch ok" or "watch denied", "<command> ok|denied" and one
 "key RELEASED STATE KEYSYM UNICHAR KEYCODE" line for each KeyEvent.
@@ -72,6 +73,10 @@ def on_line(channel, condition):
     elif command == "release":
         bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                       "ReleaseName", GLib.Variant("(s)", (name,)), None, Gio.DBusCallFlags.NONE, -1, None)
+        result = "ok"
+    elif command == "request":
+        bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                      "RequestName", GLib.Variant("(su)", (name, 0)), None, Gio.DBusCallFlags.NONE, -1, None)
         result = "ok"
     else:
         result = call({"grab": "GrabKeyboard", "ungrab": "UngrabKeyboard",

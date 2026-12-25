@@ -78,6 +78,12 @@ struct _PoloBackendSeat {
 	int n_consumed_buttons;
 	/* A key Polo injects skips the server's key prefilter. */
 	gboolean injecting;
+	/* Repeats the key filter's last taken key while it is held. */
+	struct wl_event_source *repeat_timer;
+	guint32 repeat_key;
+	/* The keyboard focus when the repeat started. */
+	struct weston_surface *repeat_focus;
+	uint32_t repeat_focus_serial;
 
 	PoloBackendAxisFilter axis_filter;
 	gpointer axis_filter_data;
@@ -725,6 +731,118 @@ is_modifier_key(guint32 key)
 }
 
 static void
+stop_key_repeat(PoloBackendSeat *self)
+{
+	if (self->repeat_timer)
+		wl_event_source_remove(self->repeat_timer);
+	self->repeat_timer = NULL;
+	self->repeat_key = 0;
+	self->repeat_focus = NULL;
+}
+
+/* As a client's repeat: the held key's release ends it, and so does a
+ * press of another key that repeats; Shift and the like do not. Sees the
+ * keys the default grab gets, so only presses AccessX accepted, and from
+ * the prefilter every physical release, which a popup grab can take. */
+static void
+key_ends_repeat(PoloBackendSeat *self, struct weston_keyboard *keyboard,
+		const struct weston_key_event *event)
+{
+	if (!self->repeat_timer)
+		return;
+	if (event->key_state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (event->key == self->repeat_key)
+			stop_key_repeat(self);
+		return;
+	}
+	if (!keyboard->xkb_info ||
+	    xkb_keymap_key_repeats(keyboard->xkb_info->keymap, event->key + 8))
+		stop_key_repeat(self);
+}
+
+/* What filter_key () checks before the key filter, and what ends a
+ * client's repeat: losing the keyboard focus or a keymap in which the key
+ * does not repeat. */
+static gboolean
+repeat_allowed(PoloBackendSeat *self, struct weston_keyboard *keyboard)
+{
+	return keyboard->focus == self->repeat_focus &&
+		keyboard->focus_serial == self->repeat_focus_serial &&
+		keyboard->xkb_info &&
+		xkb_keymap_key_repeats(keyboard->xkb_info->keymap,
+				       self->repeat_key + 8) &&
+		!polo_backend_session_lock_active(self->server) &&
+		!(self->x_keyboard_grab &&
+		  keyboard_focus_is_xserver(self, keyboard)) &&
+		!polo_shortcuts_takes_key(self->shortcuts, FALSE);
+}
+
+/* Keys repeat as for clients: xkb_keymap_key_repeats () and the
+ * compositor's rate and delay, the repeat_info clients get. */
+static int
+repeat_timeout(void *data)
+{
+	PoloBackendSeat *self = data;
+	struct weston_keyboard *keyboard =
+		self->seat ? weston_seat_get_keyboard(self->seat) : NULL;
+	struct weston_compositor *compositor = self->server->compositor;
+	xkb_keycode_t keycode = self->repeat_key + 8;
+	int interval;
+
+	if (!keyboard || keyboard->grab != &keyboard->default_grab ||
+	    !keyboard->xkb_state.state || !self->key_filter ||
+	    compositor->kb_repeat_rate <= 0 ||
+	    !repeat_allowed(self, keyboard)) {
+		stop_key_repeat(self);
+		return 0;
+	}
+	PoloBackendKeyEvent ev = {
+		.time_msec = polo_backend_server_get_time_msec(self->server),
+		.keycode = self->repeat_key,
+		.keysym = xkb_state_key_get_one_sym(keyboard->xkb_state.state,
+						    keycode),
+		.base_keysym = base_keysym(keyboard, keycode),
+		.modifiers = real_modifiers(keyboard),
+		.pressed = TRUE,
+		.repeated = TRUE,
+	};
+	if (self->key_filter(self, &ev, self->key_filter_data) !=
+	    POLO_BACKEND_FILTER_CONSUME_REPEAT) {
+		stop_key_repeat(self);
+		return 0;
+	}
+	/* The filter may have ended the repeat. */
+	if (!self->repeat_timer)
+		return 0;
+	interval = MAX(1, 1000 / compositor->kb_repeat_rate);
+	if (wl_event_source_timer_update(self->repeat_timer, interval) < 0)
+		stop_key_repeat(self);
+	return 0;
+}
+
+static void
+start_key_repeat(PoloBackendSeat *self, struct weston_keyboard *keyboard,
+		 guint32 key)
+{
+	struct weston_compositor *compositor = self->server->compositor;
+	int delay = MAX(1, compositor->kb_repeat_delay);
+
+	if (compositor->kb_repeat_rate <= 0 || !keyboard->xkb_info ||
+	    !xkb_keymap_key_repeats(keyboard->xkb_info->keymap, key + 8))
+		return;
+	self->repeat_timer = wl_event_loop_add_timer(
+		wl_display_get_event_loop(compositor->wl_display),
+		repeat_timeout, self);
+	if (!self->repeat_timer)
+		return;
+	self->repeat_key = key;
+	self->repeat_focus = keyboard->focus;
+	self->repeat_focus_serial = keyboard->focus_serial;
+	if (wl_event_source_timer_update(self->repeat_timer, delay) < 0)
+		stop_key_repeat(self);
+}
+
+static void
 filter_key(struct weston_keyboard_grab *grab,
 	   const struct weston_key_event *event)
 {
@@ -735,6 +853,7 @@ filter_key(struct weston_keyboard_grab *grab,
 
 	if (!self)
 		return;
+	key_ends_repeat(self, keyboard, event);
 	if (event->key_state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		if (!is_modifier_key(event->key))
 			polo_backend_stats_input(&event->base.ts);
@@ -785,6 +904,8 @@ filter_key(struct weston_keyboard_grab *grab,
 				self->consumed_keys[self->n_consumed_keys++] =
 					event->key;
 			forget_held_key(keyboard, event->key);
+			if (result == POLO_BACKEND_FILTER_CONSUME_REPEAT)
+				start_key_repeat(self, keyboard, event->key);
 			return;
 		}
 		/* Only a release whose press was kept out keeps out too. */
@@ -846,6 +967,7 @@ filter_key_cancel(struct weston_keyboard_grab *grab)
 			grab->keyboard->seat->compositor),
 		grab->keyboard->seat);
 
+	stop_key_repeat(self);
 	self->default_key_interface->cancel(grab);
 }
 
@@ -1425,6 +1547,7 @@ polo_backend_seat_dispose(GObject *object)
 	x_forget_saved_focus(self);
 	self->x_grab_covering = FALSE;
 	polo_backend_seat_set_button_filter(self, NULL, NULL, NULL);
+	stop_key_repeat(self);
 	polo_backend_seat_set_key_filter(self, NULL, NULL, NULL);
 	polo_backend_seat_set_axis_filter(self, NULL, NULL, NULL);
 	g_clear_pointer(&self->keymap, xkb_keymap_unref);
@@ -1522,6 +1645,9 @@ polo_backend_seat_prefilter_key(const struct weston_key_event *event,
 	PoloBackendSeat *self =
 		polo_backend_server_lookup_seat(server, event->base.seat);
 
+	if (self && keyboard && !self->injecting &&
+	    event->key_state == WL_KEYBOARD_KEY_STATE_RELEASED)
+		key_ends_repeat(self, keyboard, event);
 	if (!server->key_prefilter || !self || self->injecting || !keyboard)
 		return false;
 

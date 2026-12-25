@@ -11,6 +11,11 @@
  * names neither its path nor its interpreter, and a screen reader started
  * by hand runs with the screen reader setting off.
  * A client that no longer owns the name loses its watch and grabs.
+ *
+ * A key the monitor takes never reaches a client, so no client repeats it;
+ * the seat repeats it instead (PoloBackendKeyEvent.repeated), and the
+ * monitor sends each repeat as another press, as mutter and KWin do. The
+ * repeat stops when the reader no longer takes the key.
  */
 
 namespace Polo.Dbus {
@@ -256,7 +261,23 @@ namespace Polo.Dbus {
             return false;
         }
 
+        /* A repeat changes no modifier bookkeeping and no press record. */
+        private static bool grabs_repeat (Client client, Backend.KeyEvent event) {
+            if (client.grabbed || client.held_modifier != 0) {
+                return true;
+            }
+            foreach (var stroke in client.keystrokes) {
+                if (stroke.keysym == event.keysym && stroke.modifiers == (uint32) event.modifiers) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public Backend.FilterResult filter (Backend.KeyEvent event) {
+            if (event.repeated) {
+                return filter_repeat (event);
+            }
             if (clients.size () == 0) {
                 if (event.pressed) {
                     consumed.remove (event.keycode);
@@ -277,8 +298,9 @@ namespace Polo.Dbus {
                 }
             }
             /* "normal key event handling is suppressed, including state changes for toggles like Caps Lock" */
-            var result = take ? (modifier ? Backend.FilterResult.CONSUME_STATE : Backend.FilterResult.CONSUME)
-                              : Backend.FilterResult.PASS;
+            var result = !take ? Backend.FilterResult.PASS
+                       : modifier ? Backend.FilterResult.CONSUME_STATE
+                                  : Backend.FilterResult.CONSUME_REPEAT;
             if (event.pressed && take) {
                 consumed.insert (event.keycode, result);
             } else if (event.pressed) {
@@ -287,6 +309,33 @@ namespace Polo.Dbus {
             } else {
                 result = released (event.keycode);
             }
+            emit (tell, event);
+            return result;
+        }
+
+        /* The seat repeats a key while it is held after the press got CONSUME_REPEAT. */
+        private Backend.FilterResult filter_repeat (Backend.KeyEvent event) {
+            if (!consumed.contains (event.keycode) ||
+                consumed.lookup (event.keycode) != Backend.FilterResult.CONSUME_REPEAT) {
+                return Backend.FilterResult.PASS;
+            }
+            bool take = false;
+            var tell = new GLib.GenericArray<Client> ();
+            foreach (var client in clients.get_values ()) {
+                bool grabbed = !has (client.modifiers, event.keysym) && grabs_repeat (client, event);
+                take |= grabbed;
+                if (grabbed || client.watching) {
+                    tell.add (client);
+                }
+            }
+            if (!take) {
+                return Backend.FilterResult.PASS;
+            }
+            emit (tell, event);
+            return Backend.FilterResult.CONSUME_REPEAT;
+        }
+
+        private void emit (GLib.GenericArray<Client> tell, Backend.KeyEvent event) {
             var signal = new GLib.Variant ("(buuuq)", !event.pressed, (uint32) event.modifiers, event.keysym,
                                           Backend.keysym_to_unicode (event.keysym), (uint16) (event.keycode + 8));
             foreach (var client in tell) {
@@ -296,7 +345,6 @@ namespace Polo.Dbus {
                     Logging.scope (LogDomain.POLO).debug ("KeyEvent to %s: %s", client.sender, e.message);
                 }
             }
-            return result;
         }
 
         /* A release is taken if its press was, whatever the grabs are now, so that the XKB state and the
