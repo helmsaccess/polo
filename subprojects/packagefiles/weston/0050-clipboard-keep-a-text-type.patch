@@ -1,0 +1,60 @@
+--- a/libweston/clipboard.c
++++ b/libweston/clipboard.c
+@@ -232,6 +232,28 @@
+ 				     clipboard_client_data, client);
+ }
+ 
++/* The keeper copies one type of each selection. Prefer text: a program
++ * may offer its own format first, as a GTK text view does, and a copy of
++ * that cannot be pasted anywhere else once the program has exited. */
++static const char *
++clipboard_choose_type(struct weston_data_source *source)
++{
++	static const char *const text_types[] = {
++		"text/plain;charset=utf-8",
++		"text/plain",
++	};
++	const char **type;
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_LENGTH(text_types); i++)
++		wl_array_for_each(type, &source->mime_types)
++			if (strcmp(*type, text_types[i]) == 0)
++				return *type;
++
++	type = source->mime_types.data;
++	return *type;
++}
++
+ static void
+ clipboard_set_selection(struct wl_listener *listener, void *data)
+ {
+@@ -239,7 +261,7 @@
+ 		container_of(listener, struct clipboard, selection_listener);
+ 	struct weston_seat *seat = data;
+ 	struct weston_data_source *source = seat->selection_data_source;
+-	const char **mime_types;
++	const char *mime_type;
+ 	int p[2];
+ 
+ 	if (source == NULL) {
+@@ -258,15 +280,14 @@
+ 
+ 	clipboard->source = NULL;
+ 
+-	mime_types = source->mime_types.data;
+-
+-	if (!mime_types || pipe2(p, O_CLOEXEC) == -1)
++	if (source->mime_types.size == 0 || pipe2(p, O_CLOEXEC) == -1)
+ 		return;
+ 
+-	source->send(source, mime_types[0], p[1]);
++	mime_type = clipboard_choose_type(source);
++	source->send(source, mime_type, p[1]);
+ 
+ 	clipboard->source =
+-		clipboard_source_create(clipboard, mime_types[0],
++		clipboard_source_create(clipboard, mime_type,
+ 					seat->selection_serial, p[0]);
+ 	if (clipboard->source == NULL) {
+ 		close(p[0]);

@@ -1,0 +1,384 @@
+/*
+ * Copyright 2026 Emanuel Helms
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * What libweston's clipboard keeper keeps when the program that copied
+ * exits. A second client copies, answers the keeper's request for the data
+ * and disconnects; the test client, which has the keyboard focus, then
+ * pastes.
+ *
+ *   rich-first      a GTK text view offers its own format first and text
+ *                   second: the text can be pasted
+ *   text-first      a text entry offers text first: it can be pasted
+ *   text-order      text/plain before text/plain;charset=utf-8: the
+ *                   UTF-8 type is kept
+ *   image           a source without a text type: its first type is kept
+ *   stalled-source  a source that never sends its data: Polo keeps
+ *                   answering
+ *
+ *   test-clipboard-keep POLO MODE
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "harness.h"
+
+#define TEXT "text/plain;charset=utf-8"
+#define RICH "GTK_TEXT_BUFFER_CONTENTS"
+#define IMAGE "image/png"
+
+struct copier {
+	struct wl_display *display;
+	struct wl_registry *registry;
+	struct wl_data_device_manager *manager;
+	struct wl_seat *seat;
+	struct wl_data_device *device;
+	struct wl_data_source *source;
+	const char *mode;
+	int held_fd; /* stalled-source: the request it never answers */
+};
+
+static struct wl_data_device_manager *manager;
+static struct wl_data_offer *pending, *selection;
+static char offered[512], selection_types[512];
+
+static void
+global(void *data, struct wl_registry *registry, uint32_t name,
+       const char *interface, uint32_t version)
+{
+	struct copier *c = data;
+
+	if (strcmp(interface, wl_data_device_manager_interface.name) == 0) {
+		struct wl_data_device_manager *m = wl_registry_bind(
+			registry, name, &wl_data_device_manager_interface, 3);
+		if (c)
+			c->manager = m;
+		else
+			manager = m;
+	} else if (c && strcmp(interface, wl_seat_interface.name) == 0) {
+		c->seat =
+			wl_registry_bind(registry, name, &wl_seat_interface, 1);
+	}
+}
+
+static void
+global_remove(void *data, struct wl_registry *registry, uint32_t name)
+{
+}
+
+static const struct wl_registry_listener registry_listener = {
+	global,
+	global_remove,
+};
+
+static void
+write_all(int fd, const char *bytes, size_t size)
+{
+	while (size > 0) {
+		ssize_t n = write(fd, bytes, size);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return; /* the keeper stopped reading */
+		bytes += n;
+		size -= n;
+	}
+}
+
+static void
+source_target(void *data, struct wl_data_source *source, const char *mime)
+{
+}
+
+static void
+source_send(void *data, struct wl_data_source *source, const char *mime,
+	    int32_t fd)
+{
+	struct copier *c = data;
+
+	if (strcmp(c->mode, "stalled-source") == 0) {
+		c->held_fd = fd;
+		return;
+	}
+	if (strcmp(mime, TEXT) == 0)
+		write_all(fd, "copied text", strlen("copied text"));
+	else if (strcmp(mime, RICH) == 0)
+		write_all(fd, "\x01\x02rich", 6);
+	else if (strcmp(mime, IMAGE) == 0)
+		write_all(fd, "\x89PNG", 4);
+	close(fd);
+}
+
+static void
+source_cancelled(void *data, struct wl_data_source *source)
+{
+}
+
+static const struct wl_data_source_listener source_listener = {
+	.target = source_target,
+	.send = source_send,
+	.cancelled = source_cancelled,
+};
+
+static void
+offer_offer(void *data, struct wl_data_offer *offer, const char *mime)
+{
+	size_t used = strlen(offered);
+
+	snprintf(offered + used, sizeof offered - used, "%s ", mime);
+}
+
+static const struct wl_data_offer_listener offer_listener = {
+	.offer = offer_offer,
+};
+
+static void
+device_data_offer(void *data, struct wl_data_device *device,
+		  struct wl_data_offer *offer)
+{
+	if (pending)
+		wl_data_offer_destroy(pending);
+	pending = offer;
+	offered[0] = '\0';
+	wl_data_offer_add_listener(offer, &offer_listener, NULL);
+}
+
+static void
+device_enter(void *data, struct wl_data_device *device, uint32_t serial,
+	     struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y,
+	     struct wl_data_offer *offer)
+{
+}
+
+static void
+device_leave(void *data, struct wl_data_device *device)
+{
+}
+
+static void
+device_motion(void *data, struct wl_data_device *device, uint32_t time,
+	      wl_fixed_t x, wl_fixed_t y)
+{
+}
+
+static void
+device_drop(void *data, struct wl_data_device *device)
+{
+}
+
+static void
+device_selection(void *data, struct wl_data_device *device,
+		 struct wl_data_offer *offer)
+{
+	if (selection && selection != offer)
+		wl_data_offer_destroy(selection);
+	selection = offer;
+	selection_types[0] = '\0';
+	if (offer && offer == pending) {
+		snprintf(selection_types, sizeof selection_types, "%s",
+			 offered);
+		pending = NULL;
+	}
+}
+
+static const struct wl_data_device_listener device_listener = {
+	device_data_offer, device_enter, device_leave,
+	device_motion,     device_drop,  device_selection,
+};
+
+/* Another program copies with @types (space-separated) and answers the
+ * keeper's request; the connection stays open until copier_exit(). */
+static void
+copier_copy(struct harness *h, struct copier *c, const char *mode,
+	    const char *const *types, uint32_t serial)
+{
+	memset(c, 0, sizeof *c);
+	c->mode = mode;
+	c->held_fd = -1;
+	c->display = wl_display_connect(h->socket);
+	CHECK(c->display, "the copying program cannot connect");
+	c->registry = wl_display_get_registry(c->display);
+	wl_registry_add_listener(c->registry, &registry_listener, c);
+	wl_display_roundtrip(c->display);
+	CHECK(c->manager && c->seat, "no data device manager or seat");
+	c->device = wl_data_device_manager_get_data_device(c->manager, c->seat);
+	c->source = wl_data_device_manager_create_data_source(c->manager);
+	wl_data_source_add_listener(c->source, &source_listener, c);
+	for (; *types; types++)
+		wl_data_source_offer(c->source, *types);
+	wl_data_device_set_selection(c->device, c->source, serial);
+	/* The keeper asks for its copy as the selection is set. */
+	wl_display_roundtrip(c->display);
+	wl_display_roundtrip(c->display);
+	harness_roundtrip(h);
+}
+
+/* The copying program exits, as a closed editor does. */
+static void
+copier_exit(struct harness *h, struct copier *c)
+{
+	wl_display_disconnect(c->display);
+	if (c->held_fd >= 0)
+		close(c->held_fd);
+	for (int i = 0; i < 4; i++)
+		harness_roundtrip(h);
+}
+
+/* Whether Polo answers a new client within three seconds. */
+static bool
+answers(struct harness *h)
+{
+	struct wl_display *display = wl_display_connect(h->socket);
+	struct wl_callback *callback;
+	struct pollfd pfd;
+	bool answered = false;
+
+	if (!display)
+		return false;
+	callback = wl_display_sync(display);
+	wl_display_flush(display);
+	pfd.fd = wl_display_get_fd(display);
+	pfd.events = POLLIN;
+	if (poll(&pfd, 1, 3000) == 1)
+		answered = wl_display_dispatch(display) >= 0;
+	wl_callback_destroy(callback);
+	wl_display_disconnect(display);
+	return answered;
+}
+
+/* Pastes @mime from the selection; returns the number of bytes, and up to
+ * @size - 1 of them in @buffer. */
+static size_t
+paste(struct harness *h, const char *mime, char *buffer, size_t size)
+{
+	static char scratch[65536];
+	size_t total = 0;
+	int fds[2];
+
+	buffer[0] = '\0';
+	if (!selection || pipe2(fds, O_CLOEXEC) < 0)
+		return 0;
+	wl_data_offer_receive(selection, mime, fds[1]);
+	close(fds[1]);
+	harness_roundtrip(h);
+	fcntl(fds[0], F_SETFL, O_NONBLOCK);
+	for (int idle = 0; idle < 50;) {
+		ssize_t n = read(fds[0], scratch, sizeof scratch);
+
+		if (n == 0)
+			break;
+		if (n < 0) {
+			struct pollfd pfd = { .fd = fds[0], .events = POLLIN };
+
+			harness_roundtrip(h);
+			if (poll(&pfd, 1, 100) == 0)
+				idle++;
+			continue;
+		}
+		if (total < size - 1) {
+			size_t keep = (size_t)n < size - 1 - total
+				? (size_t)n
+				: size - 1 - total;
+
+			memcpy(buffer + total, scratch, keep);
+			buffer[total + keep] = '\0';
+		}
+		total += n;
+	}
+	close(fds[0]);
+	return total;
+}
+
+int
+main(int argc, char **argv)
+{
+	static const char *const rich_first[] = { RICH, TEXT, NULL };
+	static const char *const text_first[] = { TEXT, RICH, NULL };
+	static const char *const image[] = { IMAGE, NULL };
+	static const char *const text[] = { TEXT, NULL };
+	static const char *const text_order[] = { RICH, "text/plain", TEXT,
+						  NULL };
+	struct harness *h;
+	struct wl_registry *registry;
+	struct harness_window *w;
+	struct wl_data_device *device;
+	struct copier c;
+	const char *mode;
+	char got[64];
+	size_t n;
+
+	CHECK(argc >= 3, "usage: %s POLO MODE", argv[0]);
+	mode = argv[2];
+	h = harness_start(argc, argv);
+	registry = wl_display_get_registry(h->display);
+	wl_registry_add_listener(registry, &registry_listener, NULL);
+	harness_roundtrip(h);
+	CHECK(manager, "no wl_data_device_manager");
+	w = harness_window_create(h, 200, 150, "paste here");
+	harness_wait_frame(h, w->surface);
+	device = wl_data_device_manager_get_data_device(manager, h->seat);
+	wl_data_device_add_listener(device, &device_listener, NULL);
+	harness_roundtrip(h);
+
+	if (strcmp(mode, "rich-first") == 0 ||
+	    strcmp(mode, "text-first") == 0) {
+		copier_copy(h, &c, mode,
+			    strcmp(mode, "rich-first") == 0 ? rich_first
+							    : text_first,
+			    100);
+		copier_exit(h, &c);
+		CHECK(selection, "nothing is offered after the copier exited");
+		CHECK(strstr(selection_types, TEXT),
+		      "the kept copy offers \"%s\", no text", selection_types);
+		n = paste(h, TEXT, got, sizeof got);
+		CHECK(n == strlen("copied text") &&
+			      strcmp(got, "copied text") == 0,
+		      "pasting text gave %zu bytes \"%s\"", n, got);
+	} else if (strcmp(mode, "text-order") == 0) {
+		copier_copy(h, &c, mode, text_order, 100);
+		copier_exit(h, &c);
+		CHECK(selection && strcmp(selection_types, TEXT " ") == 0,
+		      "the kept copy offers \"%s\", not only " TEXT,
+		      selection_types);
+		n = paste(h, TEXT, got, sizeof got);
+		CHECK(strcmp(got, "copied text") == 0,
+		      "pasting text gave %zu bytes \"%s\"", n, got);
+	} else if (strcmp(mode, "image") == 0) {
+		copier_copy(h, &c, mode, image, 100);
+		copier_exit(h, &c);
+		CHECK(selection && strstr(selection_types, IMAGE),
+		      "the kept copy offers \"%s\", not the image",
+		      selection_types);
+		n = paste(h, IMAGE, got, sizeof got);
+		CHECK(n == 4 && memcmp(got, "\x89PNG", 4) == 0,
+		      "pasting the image gave %zu bytes", n);
+	} else if (strcmp(mode, "stalled-source") == 0) {
+		copier_copy(h, &c, mode, text, 100);
+		CHECK(c.held_fd >= 0, "the keeper did not ask for a copy");
+		CHECK(answers(h),
+		      "polo stopped answering while a source sent nothing");
+		copier_exit(h, &c);
+		CHECK(answers(h),
+		      "polo stopped answering after the copier "
+		      "exited without sending");
+	} else {
+		CHECK(false, "unknown mode %s", mode);
+	}
+
+	if (selection)
+		wl_data_offer_destroy(selection);
+	wl_data_device_release(device);
+	wl_data_device_manager_destroy(manager);
+	wl_registry_destroy(registry);
+	harness_window_destroy(w);
+	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
+	return 0;
+}
