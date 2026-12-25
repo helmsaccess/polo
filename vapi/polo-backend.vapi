@@ -281,6 +281,8 @@ namespace Polo {
             public Modifiers modifiers;
             public bool pressed;
             public bool repeated;
+            /* A taken key's release that goes elsewhere; the result is ignored. */
+            public bool elsewhere;
         }
 
         [CCode (cname = "PoloBackendKeyFilter", has_target = true)]
