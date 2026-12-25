@@ -338,7 +338,7 @@ namespace Polo.Dbus {
             if (event.pressed && take) {
                 consumed.insert (event.keycode, result);
             } else if (event.pressed) {
-                /* The last release of this key went elsewhere (a popup grab, the lock). */
+                /* The last release of this key never reached the monitor. */
                 consumed.remove (event.keycode);
             } else {
                 result = released (event.keycode);

@@ -609,7 +609,10 @@ typedef enum {
  * level; modifiers are the effective ones before this key. repeated marks
  * a press the seat repeats after the key filter returned
  * POLO_BACKEND_FILTER_CONSUME_REPEAT (no client gets that key, so no
- * client repeats it).
+ * client repeats it). elsewhere marks the release of a key whose press the
+ * key filter took, when a popup grab or the lock takes the release or it is
+ * dropped under a shortcut inhibitor or an X keyboard grab; the filter's
+ * result is then ignored.
  */
 typedef struct {
 	guint32 time_msec;
@@ -619,6 +622,7 @@ typedef struct {
 	guint32 modifiers;
 	gboolean pressed;
 	gboolean repeated;
+	gboolean elsewhere;
 } PoloBackendKeyEvent;
 
 /* A filter that consumes a press gets its release consumed too. */

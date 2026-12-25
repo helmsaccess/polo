@@ -11,8 +11,8 @@
  * second one passes, and a grabbed Caps Lock locks only on that second press;
  * a grabbed keystroke and a full grab keep keys from the window, and a held
  * grabbed keystroke repeats at the keyboard's delay and rate; a modifier
- * released under a full grab is let go; and when the reader leaves, its grabs
- * go with it.
+ * released under a full grab is let go, also when another grab takes its
+ * release; and when the reader leaves, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -290,6 +290,95 @@ hold_repeating(struct harness *h, struct reader *r, const char *line)
 	      count_logged(r, line) - before);
 }
 
+/* A menu: an xdg_popup on @w with a keyboard grab, opened on a click. */
+struct menu {
+	struct harness *h;
+	struct wl_surface *surface;
+	struct xdg_surface *xdg_surface;
+	struct xdg_popup *xdg_popup;
+	struct wl_buffer *buffer;
+};
+
+static void
+menu_configure(void *data, struct xdg_surface *xdg_surface, uint32_t serial)
+{
+	struct menu *m = data;
+
+	xdg_surface_ack_configure(xdg_surface, serial);
+	if (!m->buffer) {
+		m->buffer = harness_buffer_create(m->h->shm, 100, 50);
+		wl_surface_attach(m->surface, m->buffer, 0, 0);
+		wl_surface_damage_buffer(m->surface, 0, 0, 100, 50);
+	}
+	wl_surface_commit(m->surface);
+}
+
+static const struct xdg_surface_listener menu_surface_listener = {
+	menu_configure,
+};
+
+static void
+menu_popup_configure(void *data, struct xdg_popup *popup, int32_t x, int32_t y,
+		     int32_t width, int32_t height)
+{
+}
+
+static void
+menu_popup_done(void *data, struct xdg_popup *popup)
+{
+}
+
+static void
+menu_popup_repositioned(void *data, struct xdg_popup *popup, uint32_t token)
+{
+}
+
+static const struct xdg_popup_listener menu_popup_listener = {
+	menu_popup_configure,
+	menu_popup_done,
+	menu_popup_repositioned,
+};
+
+static void
+menu_open(struct harness *h, struct harness_window *w, struct menu *m)
+{
+	const struct harness_window_info *info = harness_window_info(w);
+	struct xdg_positioner *positioner;
+
+	harness_move_pointer(h, info->x + 20, info->y + 20);
+	harness_roundtrip(h);
+	harness_button(h, BTN_LEFT, true);
+	m->h = h;
+	m->buffer = NULL;
+	m->surface = wl_compositor_create_surface(h->compositor);
+	m->xdg_surface = xdg_wm_base_get_xdg_surface(h->wm_base, m->surface);
+	xdg_surface_add_listener(m->xdg_surface, &menu_surface_listener, m);
+	positioner = xdg_wm_base_create_positioner(h->wm_base);
+	xdg_positioner_set_size(positioner, 100, 50);
+	xdg_positioner_set_anchor_rect(positioner, 10, 10, 10, 10);
+	m->xdg_popup = xdg_surface_get_popup(m->xdg_surface, w->xdg_surface,
+					     positioner);
+	xdg_popup_add_listener(m->xdg_popup, &menu_popup_listener, m);
+	xdg_popup_grab(m->xdg_popup, h->seat, h->last_button_serial);
+	xdg_positioner_destroy(positioner);
+	wl_surface_commit(m->surface);
+	harness_button(h, BTN_LEFT, false);
+	for (int i = 0; i < 50 && h->keyboard_focus != m->surface; i++)
+		harness_roundtrip(h);
+	CHECK(h->keyboard_focus == m->surface, "the menu has no keyboard");
+}
+
+static void
+menu_close(struct harness *h, struct menu *m)
+{
+	xdg_popup_destroy(m->xdg_popup);
+	xdg_surface_destroy(m->xdg_surface);
+	wl_surface_destroy(m->surface);
+	if (m->buffer)
+		wl_buffer_destroy(m->buffer);
+	harness_roundtrip(h);
+}
+
 /* After @what, the held key gives the reader no more presses. */
 static void
 check_repeat_ended(struct harness *h, struct reader *r, const char *line,
@@ -319,6 +408,7 @@ main(int argc, char **argv)
 	struct harness_window *other;
 	struct wl_registry *registry;
 	struct zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor;
+	struct menu menu;
 
 	CHECK(argc >= 3, "usage: %s POLO FAKE-ORCA", argv[0]);
 	CHECK(mkdtemp(dir), "mkdtemp: %s", strerror(errno));
@@ -613,6 +703,50 @@ main(int argc, char **argv)
 		 XK_Caps_Lock, XK_F12);
 	tell(&r, line);
 	wait_count(h, &r, "keygrabs ok", before + 2);
+
+	/* A taken modifier whose release goes to a menu, the lock or a
+	 * shortcut inhibitor is let go too, and the reader hears the
+	 * release. */
+	snprintf(line, sizeof line, "key 1 0 %d 0 %d", XK_Insert,
+		 KEY_INSERT + 8);
+	before = count_logged(&r, line);
+	harness_key(h, KEY_INSERT, true);
+	menu_open(h, w, &menu);
+	harness_key(h, KEY_INSERT, false);
+	menu_close(h, &menu);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window did not get focus back from the menu");
+	wait_count(h, &r, line, before + 1);
+	pause_ms(h, 600);
+	tap(h, KEY_H);
+	CHECK(window_got(h, KEY_H), "Insert released in a menu stayed held");
+
+	harness_key(h, KEY_INSERT, true);
+	l = locker_new(h);
+	locker_lock(l);
+	CHECK(wait_locked(h, l), "the session did not lock");
+	harness_key(h, KEY_INSERT, false);
+	unlock(h, l);
+	pause_ms(h, 100);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window did not get focus back from the lock");
+	wait_count(h, &r, line, before + 2);
+	pause_ms(h, 600);
+	tap(h, KEY_H);
+	CHECK(window_got(h, KEY_H), "Insert released while locked stayed held");
+
+	harness_key(h, KEY_INSERT, true);
+	inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+		inhibit_manager, w->surface, h->seat);
+	harness_roundtrip(h);
+	harness_key(h, KEY_INSERT, false);
+	zwp_keyboard_shortcuts_inhibitor_v1_destroy(inhibitor);
+	harness_roundtrip(h);
+	wait_count(h, &r, line, before + 3);
+	pause_ms(h, 600);
+	tap(h, KEY_H);
+	CHECK(window_got(h, KEY_H),
+	      "Insert released under a shortcut inhibitor stayed held");
 
 	stop_reader(&r);
 	pause_ms(h, 300);

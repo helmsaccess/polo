@@ -1113,8 +1113,8 @@ namespace Polo.Shell {
         public Dbus.KeyboardMonitor? keyboard_monitor = null;
 
         private Backend.FilterResult on_key (Backend.Seat seat, Backend.KeyEvent event) {
-            /* Only the monitor takes keys the seat repeats. */
-            if (event.repeated) {
+            /* Only the monitor takes keys the seat repeats, and only it keeps track of held keys. */
+            if (event.repeated || event.elsewhere) {
                 return keyboard_monitor != null ? keyboard_monitor.filter (event) : Backend.FilterResult.PASS;
             }
             if (keyboard_monitor != null) {
