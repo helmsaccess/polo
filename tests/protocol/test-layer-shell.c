@@ -542,6 +542,49 @@ test_cycle_panels(struct harness *h)
 	harness_window_destroy(w);
 }
 
+/* After the panels Ctrl+Alt+Tab visits the desktop, in whatever layer it
+ * is, as Marco's dock list ends with the desktop window. */
+static void
+test_cycle_panels_desktop(struct harness *h)
+{
+	struct harness_window *w = harness_window_create(h, 400, 300, "panels");
+	struct layer_surface *desk, *panel;
+	const struct harness_window_info *info;
+
+	desk = layer_surface_create(
+		h, "desktop", LAYER_BACKGROUND, NULL,
+		ANCHOR_TOP | ANCHOR_BOTTOM | ANCHOR_LEFT | ANCHOR_RIGHT, -1, -1,
+		-1, -1, -1, -1, KBD_ON_DEMAND, 0, 0);
+	panel = layer_surface_create(h, "panel", LAYER_TOP, NULL,
+				     ANCHOR_TOP | ANCHOR_LEFT | ANCHOR_RIGHT,
+				     30, -1, -1, -1, -1, -1, KBD_ON_DEMAND, 0,
+				     30);
+	info = harness_window_info(w);
+	harness_click(h, info->x + info->width / 2, info->y + info->height / 2);
+	CHECK(h->keyboard_focus == w->surface, "the window lost the keyboard");
+
+	ctrl_alt_tab(h, false);
+	CHECK(h->keyboard_focus == panel->surface,
+	      "Ctrl+Alt+Tab did not start with the panel");
+	ctrl_alt_tab(h, false);
+	CHECK(h->keyboard_focus == desk->surface,
+	      "Ctrl+Alt+Tab did not go on to the desktop");
+	ctrl_alt_tab(h, false);
+	CHECK(h->keyboard_focus == w->surface,
+	      "after the desktop the window did not get the keyboard back");
+	ctrl_alt_tab(h, true);
+	CHECK(h->keyboard_focus == desk->surface,
+	      "Ctrl+Alt+Shift+Tab did not start with the desktop");
+	ctrl_alt_tab(h, true);
+	ctrl_alt_tab(h, true);
+	CHECK(h->keyboard_focus == w->surface,
+	      "backwards did not end on the window");
+
+	layer_surface_destroy(panel);
+	layer_surface_destroy(desk);
+	harness_window_destroy(w);
+}
+
 /* ---- Keyboard interactivity----------------------------------------------- */
 
 /* A desktop holding the keyboard (Caja renaming a file) gets it back when
@@ -1607,6 +1650,7 @@ main(int argc, char **argv)
 	test_on_demand_returns_to_previous_surface(h);
 	test_panel_leaves_keyboard(h);
 	test_cycle_panels(h);
+	test_cycle_panels_desktop(h);
 	test_desktop_without_window(h);
 	test_cycle_panels_without_window(h);
 	test_desktop_mouse_mode(h);

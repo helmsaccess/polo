@@ -508,6 +508,7 @@ namespace Polo.Shell {
             if (exclusive_view () != null || locked ()) {
                 return;
             }
+            /* Marco's META_TAB_LIST_DOCKS: the docks, then the desktop. */
             Entry[] panels = {};
             /* With no window to go back to, the desktop gets the keyboard
              * after the last panel. */
@@ -515,7 +516,14 @@ namespace Polo.Shell {
             foreach (var entry in entries) {
                 var handle = entry.handle;
                 if (handle.mapped && handle.keyboard_interactivity == KBD_ON_DEMAND && handle.layer >= 1 &&
-                    handle.layer <= 2 && !(no_window && handle.get_namespace () == "desktop")) {
+                    handle.layer <= 2 && handle.get_namespace () != "desktop") {
+                    panels += entry;
+                }
+            }
+            foreach (var entry in entries) {
+                var handle = entry.handle;
+                if (!no_window && handle.mapped && handle.keyboard_interactivity == KBD_ON_DEMAND &&
+                    handle.get_namespace () == "desktop") {
                     panels += entry;
                 }
             }
