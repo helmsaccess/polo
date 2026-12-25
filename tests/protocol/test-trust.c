@@ -143,6 +143,19 @@ sees_privileged(struct harness *h)
 		has(&l, "ext_image_copy_capture_manager_v1");
 }
 
+/* mate-settings-daemon's clipboard plugin opens a second connection, which
+ * only the list can vouch for; distributions install it in libexec or bin. */
+static void
+check_default_executables(struct harness *h)
+{
+	const char *list = harness_get_setting(h, "org.mate.polo.session",
+					       "trusted-executables");
+
+	CHECK(strstr(list, "'/usr/libexec/mate-settings-daemon'") &&
+		      strstr(list, "'/usr/bin/mate-settings-daemon'"),
+	      "the default list misses a mate-settings-daemon path: %s", list);
+}
+
 static void
 check_listed_executables(struct harness *h)
 {
@@ -322,6 +335,7 @@ main(int argc, char **argv)
 		      ORDINARY[i]);
 
 	unlink(path);
+	check_default_executables(h);
 	check_listed_executables(h);
 	check_preloaded_code(h);
 	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
