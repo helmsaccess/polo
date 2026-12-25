@@ -467,11 +467,17 @@ namespace Polo.Shell {
          * layer, as Wayfire does, or when clicked, and gives it back on a
          * press anywhere outside it and its popups: a popup cannot see
          * clicks on other clients, so wl_keyboard.leave is how it learns
-         * to close. While a surface holds the keyboard no window is
-         * focused, as when Marco focuses a desktop or dock window.
-         * Afterwards the surface that held it before gets it back (a
-         * desktop renaming a file while a notification comes and goes),
-         * or else the previously focused window.
+         * to close. A panel takes it neither way: Marco focuses no dock
+         * window that maps or is clicked ("Don't focus panels--they must
+         * explicitly request focus", display.c), and Ctrl+Alt+Tab is how
+         * the keyboard gets there. A click on a panel leaves it with the
+         * window, the desktop or a panel; any other surface that holds it
+         * gives it back, as for a press elsewhere. While a surface holds
+         * the keyboard no window is focused, as when Marco focuses a
+         * desktop or dock window. Afterwards the surface that held it
+         * before gets it back (a desktop renaming a file while a
+         * notification comes and goes), or else the previously focused
+         * window.
          */
         private Entry? focus_holder = null;
         private Entry? previous_holder = null;
@@ -479,6 +485,11 @@ namespace Polo.Shell {
 
         private bool locked () {
             return server.get_lock_state () != Backend.LockState.UNLOCKED;
+        }
+
+        /* mate-panel's panels, Marco's dock windows. */
+        private static bool is_panel (Backend.LayerSurface handle) {
+            return handle.get_namespace () == "panel";
         }
 
         private void take_focus (Entry entry) {
@@ -566,7 +577,7 @@ namespace Polo.Shell {
             } else if (can_hold_exclusive (handle) && exclusive_view () == null) {
                 take_focus (entry);
             } else if (just_mapped && handle.keyboard_interactivity == KBD_ON_DEMAND && handle.layer >= 2 &&
-                       exclusive_view () == null && !locked ()) {
+                       !is_panel (handle) && exclusive_view () == null && !locked ()) {
                 take_focus (entry);
             } else if (just_mapped && handle.get_namespace () == "desktop") {
                 focus_desktop ();
@@ -623,6 +634,14 @@ namespace Polo.Shell {
                 return;
             }
             var entry = view != null ? owner (view) : null;
+            if (entry != null && entry != focus_holder && is_panel (entry.handle)) {
+                if (focus_holder != null && !is_panel (focus_holder.handle) &&
+                    focus_holder.handle.get_namespace () != "desktop") {
+                    focus_holder = null;
+                    hand_back_focus ();
+                }
+                return;
+            }
             if (entry != null && entry == focus_holder) {
                 return;
             }
