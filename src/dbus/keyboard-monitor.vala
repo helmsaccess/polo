@@ -48,8 +48,8 @@ namespace Polo.Dbus {
         private uint reader_watch = 0;
         private GLib.HashTable<string, Client> clients =
             new GLib.HashTable<string, Client> (GLib.str_hash, GLib.str_equal);
-        private GLib.HashTable<uint, bool> consumed = new GLib.HashTable<uint, bool> (GLib.direct_hash,
-                                                                                         GLib.direct_equal);
+        private GLib.HashTable<uint, Backend.FilterResult> consumed =
+            new GLib.HashTable<uint, Backend.FilterResult> (GLib.direct_hash, GLib.direct_equal);
         private GLib.HashTable<string, bool> refused = new GLib.HashTable<string, bool> (GLib.str_hash,
                                                                                           GLib.str_equal);
 
@@ -258,25 +258,34 @@ namespace Polo.Dbus {
 
         public Backend.FilterResult filter (Backend.KeyEvent event) {
             if (clients.size () == 0) {
-                return Backend.FilterResult.PASS;
+                if (event.pressed) {
+                    consumed.remove (event.keycode);
+                    return Backend.FilterResult.PASS;
+                }
+                return released (event.keycode);
             }
             int64 now_ms = GLib.get_monotonic_time () / 1000;
             bool take = false;
+            bool modifier = false;
             var tell = new GLib.GenericArray<Client> ();
             foreach (var client in clients.get_values ()) {
                 bool grabbed = grabs (client, event, now_ms);
                 take |= grabbed;
+                modifier |= has (client.modifiers, event.keysym);
                 if (grabbed || client.watching) {
                     tell.add (client);
                 }
             }
-            if (!event.pressed && consumed.contains (event.keycode)) {
-                take = true;
-            }
+            /* "normal key event handling is suppressed, including state changes for toggles like Caps Lock" */
+            var result = take ? (modifier ? Backend.FilterResult.CONSUME_STATE : Backend.FilterResult.CONSUME)
+                              : Backend.FilterResult.PASS;
             if (event.pressed && take) {
-                consumed.insert (event.keycode, true);
-            } else if (!event.pressed) {
+                consumed.insert (event.keycode, result);
+            } else if (event.pressed) {
+                /* The last release of this key went elsewhere (a popup grab, the lock). */
                 consumed.remove (event.keycode);
+            } else {
+                result = released (event.keycode);
             }
             var signal = new GLib.Variant ("(buuuq)", !event.pressed, (uint32) event.modifiers, event.keysym,
                                           Backend.keysym_to_unicode (event.keysym), (uint16) (event.keycode + 8));
@@ -287,7 +296,18 @@ namespace Polo.Dbus {
                     Logging.scope (LogDomain.POLO).debug ("KeyEvent to %s: %s", client.sender, e.message);
                 }
             }
-            return take ? Backend.FilterResult.CONSUME : Backend.FilterResult.PASS;
+            return result;
+        }
+
+        /* A release is taken if its press was, whatever the grabs are now, so that the XKB state and the
+         * window both see whole presses. Which readers hear it follows the grabs now, as in mutter. */
+        private Backend.FilterResult released (uint keycode) {
+            if (!consumed.contains (keycode)) {
+                return Backend.FilterResult.PASS;
+            }
+            var result = consumed.lookup (keycode);
+            consumed.remove (keycode);
+            return result;
         }
     }
 }

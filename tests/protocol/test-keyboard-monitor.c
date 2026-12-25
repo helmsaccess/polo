@@ -8,9 +8,10 @@
  * process is called and whether the screen reader setting is on, and only
  * while it owns that name; a watching reader sees keys the window still
  * gets; a grabbed modifier takes itself and every key pressed with it, a
- * lone press is dropped and a second one passes; a grabbed keystroke and a
- * full grab keep keys from the window, also beyond the 256th grabbed
- * keystroke; and when the reader leaves, its grabs go with it.
+ * lone press is dropped and a second one passes, and a grabbed Caps Lock
+ * locks only on that second press; a grabbed keystroke and a full grab keep
+ * keys from the window, also beyond the 256th grabbed keystroke; and when
+ * the reader leaves, its grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -32,8 +33,12 @@
 #define XK_a 0x61
 #define XK_h 0x68
 #define XK_Insert 0xff63
+#define XK_Caps_Lock 0xffe5
 #define XK_F11 0xffc8
 #define XK_F12 0xffc9
+
+/* XKB's Lock modifier in wl_keyboard.modifiers */
+#define LOCK_MASK 0x2
 
 #define READER_NAME "org.gnome.Orca.KeyboardMonitor"
 
@@ -288,7 +293,8 @@ main(int argc, char **argv)
 	wait_logged(h, &r, line);
 	CHECK(window_got(h, KEY_A), "watching took the key from the window");
 
-	snprintf(line, sizeof line, "keygrabs %d %d:0\n", XK_Insert, XK_F12);
+	snprintf(line, sizeof line, "keygrabs %d,%d %d:0\n", XK_Insert,
+		 XK_Caps_Lock, XK_F12);
 	tell(&r, line);
 	wait_logged(h, &r, "keygrabs ok");
 
@@ -312,6 +318,30 @@ main(int argc, char **argv)
 	      "a second press of the reader's modifier did not pass");
 
 	pause_ms(h, 600);
+	tap(h, KEY_CAPSLOCK);
+	CHECK(!window_got(h, KEY_CAPSLOCK) && !(h->mods_locked & LOCK_MASK),
+	      "a lone press of the reader's Caps Lock locked (0x%x)",
+	      h->mods_locked);
+	pause_ms(h, 600);
+	harness_key(h, KEY_CAPSLOCK, true);
+	tap(h, KEY_H);
+	harness_key(h, KEY_CAPSLOCK, false);
+	pause_ms(h, 50);
+	CHECK(!window_got(h, KEY_H) && !(h->mods_locked & LOCK_MASK),
+	      "the reader's Caps Lock locked as a modifier (0x%x)",
+	      h->mods_locked);
+	pause_ms(h, 600);
+	tap(h, KEY_CAPSLOCK);
+	tap(h, KEY_CAPSLOCK);
+	CHECK(h->mods_locked & LOCK_MASK,
+	      "a second press of the reader's Caps Lock did not lock");
+	pause_ms(h, 600);
+	tap(h, KEY_CAPSLOCK);
+	tap(h, KEY_CAPSLOCK);
+	CHECK(!(h->mods_locked & LOCK_MASK),
+	      "a second press of the reader's Caps Lock did not unlock");
+
+	pause_ms(h, 600);
 	tap(h, KEY_F12);
 	CHECK(!window_got(h, KEY_F12),
 	      "a grabbed keystroke reached the window");
@@ -321,8 +351,8 @@ main(int argc, char **argv)
 	/* More keystrokes than Orca grabs (464): the last one counts. */
 	{
 		char grabs[8192];
-		int n = snprintf(grabs, sizeof grabs, "keygrabs %d ",
-				 XK_Insert);
+		int n = snprintf(grabs, sizeof grabs, "keygrabs %d,%d ",
+				 XK_Insert, XK_Caps_Lock);
 		int oks;
 
 		for (int i = 0; i < 600; i++)
@@ -338,8 +368,8 @@ main(int argc, char **argv)
 		      "the 601st grabbed keystroke reached the window");
 
 		/* Back to F12 for the checks after the reader exits. */
-		snprintf(line, sizeof line, "keygrabs %d %d:0\n", XK_Insert,
-			 XK_F12);
+		snprintf(line, sizeof line, "keygrabs %d,%d %d:0\n", XK_Insert,
+			 XK_Caps_Lock, XK_F12);
 		tell(&r, line);
 		wait_count(h, &r, "keygrabs ok", oks + 2);
 	}

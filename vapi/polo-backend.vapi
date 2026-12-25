@@ -132,7 +132,8 @@ namespace Polo {
         [CCode (cname = "PoloBackendFilterResult", cprefix = "POLO_BACKEND_FILTER_", has_type_id = false)]
         public enum FilterResult {
             PASS,
-            CONSUME
+            CONSUME,
+            CONSUME_STATE
         }
 
         /* Values from zwlr_foreign_toplevel_handle_v1.state. */
