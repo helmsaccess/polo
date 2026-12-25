@@ -42,6 +42,7 @@ namespace Polo.Dbus {
             public Keystroke[] keystrokes = {};
             public uint watch = 0;
             public uint32 held_modifier = 0;
+            public uint held_keycode = 0;
             public bool used_while_held = false;
             public uint32 lone_keysym = 0;
             public int64 lone_released_ms = 0;
@@ -229,6 +230,15 @@ namespace Polo.Dbus {
          * modifier's release comes while the grab is on. */
         private static bool grabs (Client client, Backend.KeyEvent event, int64 now_ms) {
             uint32 keysym = event.keysym;
+            /* The held modifier's release is known by its key: Num Lock or the layout can change its keysym. */
+            if (!event.pressed && client.held_modifier != 0 && event.keycode == client.held_keycode) {
+                if (!client.used_while_held) {
+                    client.lone_keysym = client.held_modifier;
+                    client.lone_released_ms = now_ms;
+                }
+                client.held_modifier = 0;
+                return true;
+            }
             if (has (client.modifiers, keysym)) {
                 if (event.pressed) {
                     bool second = client.lone_keysym == keysym && now_ms - client.lone_released_ms < DOUBLE_PRESS_MS;
@@ -237,15 +247,8 @@ namespace Polo.Dbus {
                         return client.grabbed;
                     }
                     client.held_modifier = keysym;
+                    client.held_keycode = event.keycode;
                     client.used_while_held = false;
-                    return true;
-                }
-                if (client.held_modifier == keysym) {
-                    if (!client.used_while_held) {
-                        client.lone_keysym = keysym;
-                        client.lone_released_ms = now_ms;
-                    }
-                    client.held_modifier = 0;
                     return true;
                 }
                 return client.grabbed;
@@ -291,6 +294,17 @@ namespace Polo.Dbus {
                 return released (event.keycode);
             }
             int64 now_ms = GLib.get_monotonic_time () / 1000;
+            /* libatspi ends its Orca modifier state only on the modifier's keysym, so the release of a held
+             * modifier carries the keysym of its press. */
+            var told = event;
+            if (!event.pressed) {
+                foreach (var client in clients.get_values ()) {
+                    if (client.held_modifier != 0 && event.keycode == client.held_keycode) {
+                        told.keysym = client.held_modifier;
+                        break;
+                    }
+                }
+            }
             bool take = false;
             bool modifier = false;
             var tell = new GLib.GenericArray<Client> ();
@@ -314,7 +328,7 @@ namespace Polo.Dbus {
             } else {
                 result = released (event.keycode);
             }
-            emit (tell, event);
+            emit (tell, told);
             return result;
         }
 

@@ -11,8 +11,9 @@
  * lone press is dropped and a second one passes, and a grabbed Caps Lock
  * locks only on that second press; a grabbed keystroke and a full grab keep
  * keys from the window, also beyond the 256th grabbed keystroke, and a held
- * grabbed keystroke repeats at the keyboard's delay and rate; and when the
- * reader leaves, its grabs go with it.
+ * grabbed keystroke repeats at the keyboard's delay and rate; a modifier
+ * released under a full grab is let go; and when the reader leaves, its
+ * grabs go with it.
  *
  *   test-keyboard-monitor POLO FAKE-ORCA
  */
@@ -39,10 +40,13 @@
 #define XK_Caps_Lock 0xffe5
 #define XK_F11 0xffc8
 #define XK_F12 0xffc9
+#define XK_KP_Insert 0xff9e
+#define XK_KP_0 0xffb0
 #define XK_Escape 0xff1b
 
 /* XKB's Lock modifier in wl_keyboard.modifiers */
 #define LOCK_MASK 0x2
+#define NUM_MASK 0x10
 
 #define READER_NAME "org.gnome.Orca.KeyboardMonitor"
 
@@ -312,7 +316,7 @@ main(int argc, char **argv)
 	struct harness_window *w;
 	struct reader r;
 	char line[128], keygrabs[128];
-	int presses;
+	int presses, before;
 	long held_ms;
 	struct locker *l;
 	struct harness_window *other;
@@ -600,6 +604,40 @@ main(int argc, char **argv)
 	      "an Insert after a full grab counted as a double press");
 	harness_key(h, KEY_INSERT, false);
 	pause_ms(h, 50);
+
+	/* Num Lock turns a held KP_Insert into KP_0 before its release; the
+	 * reader still hears KP_Insert released, as libatspi needs to end
+	 * its modifier state. */
+	if (h->mods_locked & NUM_MASK)
+		tap(h, KEY_NUMLOCK);
+	before = count_logged(&r, "keygrabs ok");
+	snprintf(line, sizeof line, "keygrabs %d,%d,%d %d:0\n", XK_Insert,
+		 XK_Caps_Lock, XK_KP_Insert, XK_F12);
+	tell(&r, line);
+	wait_count(h, &r, "keygrabs ok", before + 1);
+	harness_key(h, KEY_KP0, true);
+	snprintf(line, sizeof line, "key 0 0 %d 0 %d", XK_KP_Insert,
+		 KEY_KP0 + 8);
+	wait_logged(h, &r, line);
+	tap(h, KEY_NUMLOCK);
+	harness_key(h, KEY_KP0, false);
+	snprintf(line, sizeof line, "key 1 %d %d 0 %d", NUM_MASK, XK_KP_Insert,
+		 KEY_KP0 + 8);
+	wait_logged(h, &r, line);
+	snprintf(line, sizeof line, "key 1 %d %d %d %d", NUM_MASK, XK_KP_0, '0',
+		 KEY_KP0 + 8);
+	CHECK(!logged(&r, line), "the reader heard KP_0 released");
+	tap(h, KEY_NUMLOCK);
+	window_got(h, 0);
+	harness_key(h, KEY_D, true);
+	CHECK(h->last_key == KEY_D && h->last_key_pressed,
+	      "after a keypad modifier changed its keysym the window got no "
+	      "key");
+	harness_key(h, KEY_D, false);
+	snprintf(line, sizeof line, "keygrabs %d,%d %d:0\n", XK_Insert,
+		 XK_Caps_Lock, XK_F12);
+	tell(&r, line);
+	wait_count(h, &r, "keygrabs ok", before + 2);
 
 	stop_reader(&r);
 	pause_ms(h, 300);
