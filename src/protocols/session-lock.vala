@@ -95,13 +95,22 @@ namespace Polo.Protocols {
                 shown ();
                 return;
             }
-            if (yield screensaver_running ()) {
+            bool screensaver = yield screensaver_running ();
+            if (cancellable.is_cancelled ()) {
+                return;
+            }
+            if (screensaver) {
                 try {
                     var bus = yield GLib.Bus.get (GLib.BusType.SESSION, cancellable);
                     yield bus.call (SCREENSAVER, SCREENSAVER_PATH, SCREENSAVER, "Lock", null, null,
                                     GLib.DBusCallFlags.NONE, 5000, cancellable);
                 } catch (GLib.Error e) {
                     log.warning ("Couldn't lock screen: %s", e.message);
+                    if (e is GLib.IOError.TIMED_OUT) {
+                        tell (_("The screen may not be locked: the screen saver did not answer."));
+                    } else if (!(e is GLib.IOError.CANCELLED)) {
+                        tell (_("The screen is not locked: the screen saver reported an error."));
+                    }
                 }
                 shown ();
                 return;
@@ -109,8 +118,14 @@ namespace Polo.Protocols {
             if (!start_locker ()) {
                 log.warning ("Couldn't find any screen locker: mate-screensaver is not running and " +
                              "org.mate.polo.session locker-command is not installed");
+                tell (_("The screen is not locked: no screen locker could be started."));
                 shown ();
             }
+        }
+
+        /* What the screen shows or fails to show is otherwise silent: the shell UI announces OSD text. */
+        private void tell (string text) {
+            server.get_shell_ui ().show_osd (Backend.OsdKind.MESSAGE, null, "dialog-warning-symbolic", text, -1);
         }
 
         public void unlock_requested () {

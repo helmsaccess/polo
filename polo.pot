@@ -1331,6 +1331,18 @@ msgstr ""
 msgid "- the MATE Wayland compositor and session"
 msgstr ""
 
+#: src/protocols/session-lock.vala:110
+msgid "The screen may not be locked: the screen saver did not answer."
+msgstr ""
+
+#: src/protocols/session-lock.vala:112
+msgid "The screen is not locked: the screen saver reported an error."
+msgstr ""
+
+#: src/protocols/session-lock.vala:121
+msgid "The screen is not locked: no screen locker could be started."
+msgstr ""
+
 #: src/session/phases.vala:289
 msgid "The panel keeps crashing, so it will not be restarted."
 msgstr ""
