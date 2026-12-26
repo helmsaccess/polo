@@ -349,6 +349,13 @@ if get_option('shell-ui')
       suite: 'protocol',
       timeout: 60,
     )
+    test('xwm-embed', executable('test-xwm-embed', 'test-xwm-embed.c', dependencies: harness_dep),
+      args: [polo_exe, x_embed.full_path()],
+      depends: [x_embed],
+      env: protocol_test_env,
+      suite: 'protocol',
+      timeout: 60,
+    )
     test('xwm-fuzz', executable('test-xwm-fuzz', 'test-xwm-fuzz.c', dependencies: harness_dep),
       args: [polo_exe, x_prop_fuzz.full_path()],
       depends: [x_prop_fuzz],

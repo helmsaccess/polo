@@ -910,7 +910,13 @@ weston_wm_handle_configure_request(struct weston_wm *wm, xcb_generic_event_t *ev
 
 	weston_wm_configure_window(wm, window->id, mask, values);
 	weston_wm_window_configure_frame(window);
-	weston_wm_window_send_configure_notify(window);
+	/* A window that is not managed yet hears its geometry from the X
+	 * server. An embedder may have reparented it since the request, and
+	 * then the request above goes to the embedder instead of taking
+	 * effect: a synthetic event would report a size the window does not
+	 * have. */
+	if (window->frame_id != XCB_WINDOW_NONE)
+		weston_wm_window_send_configure_notify(window);
 	weston_wm_window_schedule_repaint(window);
 }
 

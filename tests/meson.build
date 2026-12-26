@@ -21,6 +21,7 @@ if get_option('xwayland')
   vapi_tests += {'xwm': [polo_xwm_dep, ['--pkg', 'polo-xwm', '--pkg', 'polo-backend', '--pkg', 'posix', '--pkg', 'gio-2.0']]}
   x_test_client = executable('x-test-client', 'xwm/x-test-client.c', dependencies: dependency('xcb'))
   x_send = executable('x-send', 'xwm/x-send.c', dependencies: dependency('xcb'))
+  x_embed = executable('x-embed', 'xwm/x-embed.c', dependencies: dependency('xcb'))
   x_clip = executable('x-clip', 'xwm/x-clip.c', dependencies: dependency('xcb'))
   x_dnd = executable('x-dnd', 'xwm/x-dnd.c', dependencies: dependency('xcb'))
   x_prop_fuzz = executable('x-prop-fuzz', 'xwm/x-prop-fuzz.c', dependencies: dependency('xcb'))
