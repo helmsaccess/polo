@@ -34,6 +34,7 @@ struct _PoloBackendServer {
 	GObject parent_instance;
 
 	struct wl_display *display;
+	struct wl_protocol_logger *protocol_logger;
 	struct weston_compositor *compositor;
 	struct weston_backend *backend;
 	struct weston_desktop *desktop;
@@ -311,6 +312,12 @@ polo_backend_client_new(PoloBackendServer *server, struct wl_client *client);
 
 void
 polo_backend_client_destroy(PoloBackendClient *client);
+
+/* Writes down why a client is disconnected. */
+void
+polo_backend_client_watch_protocol(
+	void *data, enum wl_protocol_logger_type type,
+	const struct wl_protocol_logger_message *message);
 
 /* grab.c */
 PoloBackendPointerGrab *

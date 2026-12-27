@@ -16,7 +16,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include <wayland-server-core.h>
+#include <wayland-server-protocol.h>
 
 #include "polo-backend-private.h"
 
@@ -123,6 +123,35 @@ resource_created(struct wl_listener *listener, void *data)
 			return;
 		}
 	}
+}
+
+static void
+log_error(PoloBackendServer *server,
+	  const struct wl_protocol_logger_message *message)
+{
+	struct wl_resource *object =
+		(struct wl_resource *)message->arguments[0].o;
+	PoloBackendClient *self = g_hash_table_lookup(
+		server->clients, wl_resource_get_client(message->resource));
+
+	polo_log_scope_warning(
+		polo_backend_log_scope("polo-protocol"),
+		"client pid %d (%s) gets error %u on %s#%u: %s",
+		self ? (int)self->pid : 0,
+		self && self->executable ? self->executable : "?",
+		message->arguments[1].u, wl_resource_get_class(object),
+		wl_resource_get_id(object), message->arguments[2].s);
+}
+
+void
+polo_backend_client_watch_protocol(
+	void *data, enum wl_protocol_logger_type type,
+	const struct wl_protocol_logger_message *message)
+{
+	if (type == WL_PROTOCOL_LOGGER_EVENT &&
+	    message->message_opcode == WL_DISPLAY_ERROR &&
+	    strcmp(wl_resource_get_class(message->resource), "wl_display") == 0)
+		log_error(data, message);
 }
 
 static void

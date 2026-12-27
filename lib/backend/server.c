@@ -700,6 +700,10 @@ polo_backend_server_start(PoloBackendServer *server,
 	}
 
 	server->display = wl_display_create();
+	if (server->display)
+		server->protocol_logger = wl_display_add_protocol_logger(
+			server->display, polo_backend_client_watch_protocol,
+			server);
 #if WAYLAND_VERSION_MAJOR > 1 || WAYLAND_VERSION_MINOR >= 23
 	if (server->display)
 		wl_display_set_default_max_buffer_size(server->display,
@@ -1049,6 +1053,8 @@ polo_backend_server_stop(PoloBackendServer *server)
 		polo_backend_shell_ui_global_fini(server);
 		polo_backend_session_manager_global_fini(server);
 		polo_backend_workspace_manager_fini_global(server);
+		g_clear_pointer(&server->protocol_logger,
+				wl_protocol_logger_destroy);
 		wl_display_destroy(server->display);
 		server->display = NULL;
 	}
