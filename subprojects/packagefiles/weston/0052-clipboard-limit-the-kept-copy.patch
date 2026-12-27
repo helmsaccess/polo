@@ -1,0 +1,113 @@
+--- a/libweston/clipboard.c
++++ b/libweston/clipboard.c
+@@ -37,6 +37,9 @@
+ #include "libweston-internal.h"
+ #include "shared/helpers.h"
+ 
++/* The most that is kept of a selection. A larger one is not kept. */
++#define CLIPBOARD_MAX_SIZE (64 * 1024 * 1024)
++
+ struct clipboard_source {
+ 	struct weston_data_source base;
+ 	struct wl_array contents;
+@@ -78,34 +81,73 @@
+ 	free(source);
+ }
+ 
++/* The keeper stops reading a copy that it gives up. A paste can hold the
++ * copy for longer than the clipboard lives; nothing reads for it then. */
++static void
++clipboard_source_stop(struct clipboard_source *source)
++{
++	if (source->event_source == NULL)
++		return;
++
++	wl_event_source_remove(source->event_source);
++	close(source->fd);
++	source->event_source = NULL;
++}
++
+ static int
+ clipboard_source_data(int fd, uint32_t mask, void *data)
+ {
+ 	struct clipboard_source *source = data;
+ 	struct clipboard *clipboard = source->clipboard;
+-	char *p;
++	struct weston_seat *seat = clipboard->seat;
++	size_t room = CLIPBOARD_MAX_SIZE - source->contents.size;
++	size_t want = MIN(room, 1024);
++	char *p, over;
+ 	int len, size;
+ 
+-	if (source->contents.alloc - source->contents.size < 1024) {
+-		wl_array_add(&source->contents, 1024);
+-		source->contents.size -= 1024;
++	if (source->contents.alloc - source->contents.size < want) {
++		if (wl_array_add(&source->contents, want) == NULL)
++			goto drop;
++		source->contents.size -= want;
+ 	}
+ 
+ 	p = source->contents.data + source->contents.size;
+-	size = source->contents.alloc - source->contents.size;
++	size = MIN(source->contents.alloc - source->contents.size, room);
++	/* The copy is at its limit: only the end of the data keeps it. */
++	if (room == 0) {
++		p = &over;
++		size = 1;
++	}
++
+ 	len = read(fd, p, size);
+ 	if (len == 0) {
+ 		wl_event_source_remove(source->event_source);
+ 		close(fd);
+ 		source->event_source = NULL;
+ 	} else if (len < 0) {
+-		clipboard_source_unref(source);
+-		clipboard->source = NULL;
++		goto drop;
++	} else if (room == 0) {
++		weston_log("clipboard: not keeping a selection of more than "
++			   "%d bytes\n", CLIPBOARD_MAX_SIZE);
++		goto drop;
+ 	} else {
+ 		source->contents.size += len;
+ 	}
+ 
+ 	return 1;
++
++drop:
++	clipboard_source_stop(source);
++	clipboard->source = NULL;
++	/* The copy is the selection when its program has withdrawn the
++	 * source and still writes. The selection's serial came from that
++	 * program; one past it is newer in any case. */
++	if (seat->selection_data_source == &source->base)
++		weston_seat_set_selection(seat, NULL,
++					  seat->selection_serial + 1);
++	clipboard_source_unref(source);
++
++	return 1;
+ }
+ 
+ static void
+@@ -253,8 +295,10 @@
+ 		return;
+ 	}
+ 
+-	if (clipboard->source)
++	if (clipboard->source) {
++		clipboard_source_stop(clipboard->source);
+ 		clipboard_source_unref(clipboard->source);
++	}
+ 
+ 	clipboard->source = NULL;
+ 
+@@ -291,6 +335,7 @@
+ 			wl_list_remove(&seat->selection_data_source_listener.link);
+ 			seat->selection_data_source = NULL;
+ 		}
++		clipboard_source_stop(clipboard->source);
+ 		clipboard_source_unref(clipboard->source);
+ 	}
+ 
