@@ -1,0 +1,60 @@
+--- a/libweston/clipboard.c
++++ b/libweston/clipboard.c
+@@ -25,6 +25,7 @@
+ 
+ #include "config.h"
+ 
++#include <errno.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -195,11 +196,14 @@
+ 	struct clipboard_client *client = data;
+ 	char *p;
+ 	size_t size;
+-	int len;
++	ssize_t len;
+ 
+ 	size = client->source->contents.size;
+ 	p = client->source->contents.data;
+ 	len = write(fd, p + client->offset, size - client->offset);
++	/* The pipe is full: go on when the reader has made room. */
++	if (len < 0 && (errno == EAGAIN || errno == EINTR))
++		return 1;
+ 	if (len > 0)
+ 		client->offset += len;
+ 
+@@ -220,16 +224,31 @@
+ 	struct clipboard_client *client;
+ 	struct wl_event_loop *loop =
+ 		wl_display_get_event_loop(seat->compositor->wl_display);
++	int flags;
++
++	/* A reader that does not read must not stop the compositor. */
++	flags = fcntl(fd, F_GETFL);
++	if (flags == -1 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1)
++		goto err_close;
+ 
+ 	client = zalloc(sizeof *client);
+ 	if (client == NULL)
+-		return;
++		goto err_close;
+ 
+ 	client->source = source;
+-	source->refcount++;
+ 	client->event_source =
+ 		wl_event_loop_add_fd(loop, fd, WL_EVENT_WRITABLE,
+ 				     clipboard_client_data, client);
++	if (client->event_source == NULL)
++		goto err_source;
++	source->refcount++;
++
++	return;
++
++ err_source:
++	free(client);
++ err_close:
++	close(fd);
+ }
+ 
+ static void
