@@ -149,12 +149,22 @@ main(int argc, char **argv)
 	close_abuser(&a);
 
 	a = connect_abuser(h);
-	for (int i = 0; i < 1200 && wl_display_get_error(a.display) == 0; i++) {
+	for (int i = 0; i < 4000; i++) {
 		forget(wl_shm_create_pool(a.shm, fd, 4096));
 		if (i % 16 == 15)
 			wl_display_roundtrip(a.display);
 	}
-	CHECK(cut_off(&a), "1200 shm pools were allowed (error %d)",
+	CHECK(wl_display_get_error(a.display) == 0,
+	      "4000 shm pools were refused");
+	close_abuser(&a);
+
+	a = connect_abuser(h);
+	for (int i = 0; i < 9500 && wl_display_get_error(a.display) == 0; i++) {
+		forget(wl_shm_create_pool(a.shm, fd, 4096));
+		if (i % 16 == 15)
+			wl_display_roundtrip(a.display);
+	}
+	CHECK(cut_off(&a), "9500 shm pools were allowed (error %d)",
 	      wl_display_get_error(a.display));
 	close_abuser(&a);
 

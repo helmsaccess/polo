@@ -62,7 +62,7 @@ static const struct {
 	guint max;
 } limits[] = {
 	{ "wl_surface", 16384 },
-	{ "wl_shm_pool", 1024 },
+	{ "wl_shm_pool", 8192 },
 	{ "xdg_activation_token_v1", 1024 },
 	{ "zwp_idle_inhibitor_v1", 256 },
 	{ "zwp_keyboard_shortcuts_inhibitor_v1", 256 },
