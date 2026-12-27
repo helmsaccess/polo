@@ -9,7 +9,8 @@
  * done (xdg_positioner); scale 2; a desktop menu shows above windows; a
  * tooltip's shadow does not shift it; a submenu of a menu with a shadow
  * margin stays on the screen; a menu over the pressed menubar item takes the
- * pointer only after the release.
+ * pointer only after the release; the panel's main menu opens from its key,
+ * whose press the panel never sees.
  */
 
 #include <stdio.h>
@@ -480,6 +481,20 @@ test_menu_over_pressed_item(struct harness *h)
 	harness_window_destroy(w);
 }
 
+static uint32_t
+stale_serial(struct harness *h)
+{
+	uint32_t stale;
+
+	harness_move_pointer(h, 20, 10);
+	harness_button(h, BTN_LEFT, true);
+	stale = h->last_button_serial;
+	harness_button(h, BTN_LEFT, false);
+	harness_button(h, BTN_LEFT, true);
+	harness_button(h, BTN_LEFT, false);
+	return stale;
+}
+
 /* A menu whose grab comes too late is dismissed only after its first
  * configure: gtk-layer-shell 0.10.0 otherwise waits for that configure
  * forever. */
@@ -489,16 +504,8 @@ test_late_grab_configures_first(struct harness *h)
 	struct panel *panel = panel_create(
 		h, ANCHOR_TOP | ANCHOR_LEFT | ANCHOR_RIGHT, 0, 30, 30);
 	struct popup *p;
-	uint32_t stale;
 
-	harness_move_pointer(h, 20, 10);
-	harness_button(h, BTN_LEFT, true);
-	stale = h->last_button_serial;
-	harness_button(h, BTN_LEFT, false);
-	harness_button(h, BTN_LEFT, true);
-	harness_button(h, BTN_LEFT, false);
-
-	grab_serial = stale;
+	grab_serial = stale_serial(h);
 	p = popup_create(h, NULL, panel, 10, 0, 50, 30,
 			 XDG_POSITIONER_ANCHOR_BOTTOM_LEFT,
 			 XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT, FLIP_Y, 200, 100);
@@ -582,6 +589,66 @@ test_slide_off_left_and_top(struct harness *h)
 	      "menu above the top at %d,%d, expected 100,0", p->x, p->y);
 	popup_destroy(p);
 	panel_destroy(top);
+}
+
+static void
+press_main_menu_key(struct harness *h)
+{
+	harness_key(h, KEY_LEFTALT, true);
+	harness_key(h, KEY_F1, true);
+	harness_key(h, KEY_F1, false);
+	harness_key(h, KEY_LEFTALT, false);
+	harness_roundtrip(h);
+}
+
+static bool
+stale_menu_stays(struct harness *h, struct xdg_surface *parent,
+		 struct panel *panel, uint32_t stale)
+{
+	struct popup *p;
+	bool stays;
+
+	grab_serial = stale;
+	p = popup_create(h, parent, panel, 10, 0, 50, 30,
+			 XDG_POSITIONER_ANCHOR_BOTTOM_LEFT,
+			 XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT, FLIP_Y, 200, 100);
+	grab_serial = 0;
+	for (int i = 0; i < 4 && !p->done; i++)
+		harness_roundtrip(h);
+	stays = !p->done;
+	CHECK(!stays || h->keyboard_focus == p->surface,
+	      "the open menu has no keyboard focus");
+	popup_destroy(p);
+	return stays;
+}
+
+/* Only the panel, and only once for each press of the key, may open a menu
+ * without a press of its own. */
+static void
+test_main_menu_key(struct harness *h)
+{
+	struct harness_window *w = harness_window_create(h, 400, 300, "menu");
+	struct panel *panel;
+	uint32_t stale = stale_serial(h);
+
+	press_main_menu_key(h);
+	CHECK(!stale_menu_stays(h, w->xdg_surface, NULL, stale),
+	      "an application used the panel's menu key");
+
+	panel = panel_create(h, ANCHOR_TOP | ANCHOR_LEFT | ANCHOR_RIGHT, 0, 30,
+			     30);
+	stale = stale_serial(h);
+	press_main_menu_key(h);
+	CHECK(stale_menu_stays(h, NULL, panel, stale),
+	      "the panel's menu did not open from its key");
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window did not get the keyboard back");
+	stale = stale_serial(h);
+	CHECK(!stale_menu_stays(h, NULL, panel, stale),
+	      "one press of the key opened two menus");
+
+	panel_destroy(panel);
+	harness_window_destroy(w);
 }
 
 /* A desktop menu (caja's, through get_popup on a bottom-layer surface)
@@ -675,8 +742,12 @@ test_submenu_of_shadowed_menu(struct harness *h)
 int
 main(int argc, char **argv)
 {
-	struct harness *h = harness_start(argc, argv);
+	struct harness *h;
 	int status;
+
+	setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/polo-bus",
+	       1);
+	h = harness_start(argc, argv);
 
 	test_panel_menus(h);
 	test_window_menu_work_area(h);
@@ -685,6 +756,7 @@ main(int argc, char **argv)
 	test_menu_returns_focus(h);
 	test_menu_over_pressed_item(h);
 	test_late_grab_configures_first(h);
+	test_main_menu_key(h);
 	test_parent_unmap_configures_first(h);
 	test_desktop_menu_above_windows(h);
 	test_panel_tooltip_shadow(h);

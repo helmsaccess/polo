@@ -143,15 +143,58 @@ log_error(PoloBackendServer *server,
 		wl_resource_get_id(object), message->arguments[2].s);
 }
 
+static enum wl_iterator_result
+find_layer_surface(struct wl_resource *resource, void *data)
+{
+	gboolean *found = data;
+
+	*found = strcmp(wl_resource_get_class(resource),
+			"zwlr_layer_surface_v1") == 0;
+	return *found ? WL_ITERATOR_STOP : WL_ITERATOR_CONTINUE;
+}
+
+/* A menu may only grab with the serial of the last press. The key that asked
+ * for this one went to Polo, so take the serial the panel has. */
+static void
+let_panel_menu_grab(PoloBackendServer *server,
+		    const struct wl_protocol_logger_message *message)
+{
+	struct weston_seat *seat = wl_resource_get_user_data(
+		(struct wl_resource *)message->arguments[0].o);
+	struct weston_keyboard *keyboard =
+		seat ? weston_seat_get_keyboard(seat) : NULL;
+	gboolean panel = FALSE;
+
+	wl_client_for_each_resource(wl_resource_get_client(message->resource),
+				    find_layer_surface, &panel);
+	if (!panel || !keyboard)
+		return;
+	server->menu_allowed_until_us = 0;
+	keyboard->grab_serial = message->arguments[1].u;
+}
+
 void
 polo_backend_client_watch_protocol(
 	void *data, enum wl_protocol_logger_type type,
 	const struct wl_protocol_logger_message *message)
 {
-	if (type == WL_PROTOCOL_LOGGER_EVENT &&
-	    message->message_opcode == WL_DISPLAY_ERROR &&
-	    strcmp(wl_resource_get_class(message->resource), "wl_display") == 0)
-		log_error(data, message);
+	PoloBackendServer *server = data;
+	const char *class;
+
+	if (type == WL_PROTOCOL_LOGGER_EVENT) {
+		if (message->message_opcode == WL_DISPLAY_ERROR &&
+		    strcmp(wl_resource_get_class(message->resource),
+			   "wl_display") == 0)
+			log_error(server, message);
+		return;
+	}
+	if (server->menu_allowed_until_us == 0)
+		return;
+	class = wl_resource_get_class(message->resource);
+	if (strcmp(class, "xdg_popup") == 0 &&
+	    strcmp(message->message->name, "grab") == 0 &&
+	    g_get_monotonic_time() < server->menu_allowed_until_us)
+		let_panel_menu_grab(server, message);
 }
 
 static void

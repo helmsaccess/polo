@@ -147,6 +147,7 @@ namespace Polo.Shell {
             bindings = new Input.Bindings ();
             move_resize = new Input.MoveResize (model, effects);
             actions = new Input.MarcoActions (model, bindings, move_resize);
+            bindings.register ("panel-main-menu", (binding, seat, event) => show_panel_menu.begin ());
             tile_preview = new TilePreview (server);
             tile_preview.changed.connect (restack);
             move_resize.tile_preview_shown.connect (tile_preview.show);
@@ -1162,6 +1163,20 @@ namespace Polo.Shell {
             load_decorations ();
             /* Changing general/compositing-manager can add or remove shadows. */
             restack ();
+        }
+
+        private async void show_panel_menu () {
+            if (!MediaKeyActions.have_session_bus ()) {
+                return;
+            }
+            server.allow_panel_menu ();
+            try {
+                var bus = yield GLib.Bus.get (GLib.BusType.SESSION);
+                yield bus.call ("org.mate.Panel", "/org/mate/panel/Shell", "org.mate.Panel.Shell", "ShowMainMenu",
+                                null, null, GLib.DBusCallFlags.NO_AUTO_START, -1);
+            } catch (GLib.Error e) {
+                Logging.scope (LogDomain.INPUT).warning ("cannot open the panel's menu: %s", e.message);
+            }
         }
 
         private Input.CommandLauncher? command_launcher = null;

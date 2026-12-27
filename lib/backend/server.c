@@ -23,6 +23,7 @@
 #include "polo-backend-private.h"
 
 #define MAX_CLIENT_BUFFER (1024 * 1024)
+#define PANEL_MENU_WAIT_US (3 * G_USEC_PER_SEC)
 
 /* The first argument is stringified as the quark name; keep it intact. */
 /* clang-format off */
@@ -1087,6 +1088,14 @@ send_repeat_info(struct wl_list *resources, int rate, int delay)
 		    WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
 			wl_keyboard_send_repeat_info(resource, rate, delay);
 	}
+}
+
+void
+polo_backend_server_allow_panel_menu(PoloBackendServer *server)
+{
+	g_return_if_fail(POLO_BACKEND_IS_SERVER(server));
+	server->menu_allowed_until_us =
+		g_get_monotonic_time() + PANEL_MENU_WAIT_US;
 }
 
 void

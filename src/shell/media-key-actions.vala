@@ -86,7 +86,7 @@ namespace Polo.Shell {
             }
         }
 
-        private static bool have_session_bus () {
+        internal static bool have_session_bus () {
             if (GLib.Environment.get_variable ("DBUS_SESSION_BUS_ADDRESS") != null) {
                 return true;
             }

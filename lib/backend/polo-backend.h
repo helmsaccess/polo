@@ -413,6 +413,11 @@ polo_backend_server_set_activation_activate(
 guint32
 polo_backend_server_get_time_msec(PoloBackendServer *server);
 
+/* For a few seconds, the next menu of a client with a layer surface may open
+ * without a press on it: a key asked the panel for its menu. */
+void
+polo_backend_server_allow_panel_menu(PoloBackendServer *server);
+
 /*
  * wl_keyboard.repeat_info for every keyboard, bound now or later: rate in
  * keys per second (0 turns repeat off), delay in milliseconds.

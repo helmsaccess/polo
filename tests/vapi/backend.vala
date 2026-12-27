@@ -433,6 +433,7 @@ int main () {
     server.output_state_changed ();
     server.set_output_config_handler (null);
     server.set_keyboard_repeat (25, 600);
+    server.allow_panel_menu ();
     server.set_test_settings ((schema, key, value) => value);
     assert (Polo.Backend.Keymap.has_layout ("us", null));
     uint32 now = server.get_time_msec ();

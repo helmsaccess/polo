@@ -489,6 +489,9 @@ namespace Polo {
             [CCode (cname = "polo_backend_server_set_test_settings")]
             public void set_test_settings (owned TestSettings? settings);
 
+            [CCode (cname = "polo_backend_server_allow_panel_menu")]
+            public void allow_panel_menu ();
+
             [CCode (cname = "polo_backend_server_set_keyboard_repeat")]
             public void set_keyboard_repeat (int rate, int delay);
 

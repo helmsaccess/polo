@@ -35,6 +35,7 @@ struct _PoloBackendServer {
 
 	struct wl_display *display;
 	struct wl_protocol_logger *protocol_logger;
+	gint64 menu_allowed_until_us;
 	struct weston_compositor *compositor;
 	struct weston_backend *backend;
 	struct weston_desktop *desktop;
@@ -313,7 +314,8 @@ polo_backend_client_new(PoloBackendServer *server, struct wl_client *client);
 void
 polo_backend_client_destroy(PoloBackendClient *client);
 
-/* Writes down why a client is disconnected. */
+/* Writes down why a client is disconnected, and lets a panel's menu through
+ * after polo_backend_server_allow_panel_menu (). */
 void
 polo_backend_client_watch_protocol(
 	void *data, enum wl_protocol_logger_type type,
