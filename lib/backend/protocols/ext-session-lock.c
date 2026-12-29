@@ -54,16 +54,8 @@ struct lock_surface {
 	int32_t width, height;
 };
 
-struct saved_focus {
-	struct wl_list link;
-	struct weston_keyboard *keyboard;
-	struct weston_surface *surface;
-	struct wl_listener surface_destroy;
-};
-
 struct polo_session_lock {
 	PoloBackendServer *server;
-	struct wl_list saved_focus;
 	struct wl_global *global;
 	PoloBackendLockState state;
 	struct lock *lock;
@@ -176,60 +168,6 @@ curtain_for(struct polo_session_lock *sl, struct weston_output *output)
 /* ---- Input -------------------------------------------------------------- */
 
 static void
-saved_focus_free(struct saved_focus *saved)
-{
-	if (saved->surface)
-		wl_list_remove(&saved->surface_destroy.link);
-	wl_list_remove(&saved->link);
-	g_free(saved);
-}
-
-static void
-saved_focus_surface_destroyed(struct wl_listener *listener, void *data)
-{
-	struct saved_focus *saved =
-		wl_container_of(listener, saved, surface_destroy);
-
-	wl_list_remove(&saved->surface_destroy.link);
-	saved->surface = NULL;
-}
-
-static void
-save_focus(struct polo_session_lock *sl, struct weston_keyboard *keyboard)
-{
-	struct saved_focus *saved;
-
-	if (!keyboard->focus)
-		return;
-	saved = g_new0(struct saved_focus, 1);
-	saved->keyboard = keyboard;
-	saved->surface = keyboard->focus;
-	saved->surface_destroy.notify = saved_focus_surface_destroyed;
-	wl_signal_add(&saved->surface->destroy_signal, &saved->surface_destroy);
-	wl_list_insert(&sl->saved_focus, &saved->link);
-}
-
-static void
-restore_focus(struct polo_session_lock *sl)
-{
-	struct saved_focus *saved, *next;
-	struct weston_seat *seat;
-
-	wl_list_for_each_safe(saved, next, &sl->saved_focus, link)
-	{
-		wl_list_for_each(seat, &sl->server->compositor->seat_list, link)
-		{
-			if (weston_seat_get_keyboard(seat) == saved->keyboard &&
-			    saved->surface &&
-			    weston_surface_is_mapped(saved->surface))
-				weston_keyboard_set_focus(saved->keyboard,
-							  saved->surface);
-		}
-		saved_focus_free(saved);
-	}
-}
-
-static void
 cancel_grabs_and_focus(struct polo_session_lock *sl)
 {
 	struct weston_seat *seat;
@@ -250,7 +188,6 @@ cancel_grabs_and_focus(struct polo_session_lock *sl)
 			if (keyboard->grab != &keyboard->default_grab)
 				keyboard->grab->interface->cancel(
 					keyboard->grab);
-			save_focus(sl, keyboard);
 			weston_keyboard_set_focus(keyboard, NULL);
 		}
 		if (touch && touch->grab != &touch->default_grab)
@@ -369,7 +306,8 @@ unlock(struct polo_session_lock *sl)
 		sl->prompt = NULL;
 	}
 	set_state(sl, POLO_BACKEND_LOCK_UNLOCKED);
-	restore_focus(sl);
+	for (guint i = 0; i < sl->server->seats->len; i++)
+		polo_backend_seat_refocus(sl->server->seats->pdata[i]);
 	weston_compositor_schedule_repaint(sl->server->compositor);
 }
 
@@ -898,7 +836,6 @@ polo_backend_session_lock_init(PoloBackendServer *server, GError **error)
 	sl->server = server;
 	sl->state = POLO_BACKEND_LOCK_UNLOCKED;
 	wl_list_init(&sl->curtains);
-	wl_list_init(&sl->saved_focus);
 	sl->output_created.notify = output_created;
 	wl_signal_add(&compositor->output_created_signal, &sl->output_created);
 	sl->output_destroyed.notify = output_destroyed;
@@ -920,15 +857,12 @@ polo_backend_session_lock_fini(PoloBackendServer *server)
 {
 	struct polo_session_lock *sl = server->session_lock;
 	struct curtain *curtain, *next;
-	struct saved_focus *saved, *saved_next;
 
 	if (!sl)
 		return;
 	g_clear_pointer(&sl->global, wl_global_destroy);
 	wl_list_for_each_safe(curtain, next, &sl->curtains, link)
 		curtain_free(curtain);
-	wl_list_for_each_safe(saved, saved_next, &sl->saved_focus, link)
-		saved_focus_free(saved);
 	wl_list_remove(&sl->output_created.link);
 	wl_list_remove(&sl->output_destroyed.link);
 	wl_list_remove(&sl->output_changed.link);

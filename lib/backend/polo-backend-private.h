@@ -535,6 +535,11 @@ polo_backend_session_lock_allows_focus(PoloBackendServer *server,
 void
 polo_backend_session_lock_refocus(PoloBackendServer *server);
 
+/* A session lock or a covering X grab held the keyboard and ended: it goes to
+ * the grab's window if that still holds, or else where the shell says. */
+void
+polo_backend_seat_refocus(PoloBackendSeat *seat);
+
 void
 polo_backend_server_emit_lock_state(PoloBackendServer *server,
 				    PoloBackendLockState state);
