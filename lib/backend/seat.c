@@ -51,7 +51,6 @@ struct _PoloBackendSeat {
 	struct weston_keyboard *wrapped_keyboard;
 	const struct weston_keyboard_grab_interface *default_key_interface;
 	struct wl_listener keyboard_focus_listener;
-	gboolean dropping_focus;
 	guint focus_lost_source;
 	gboolean had_keyboard;
 	gboolean keyboard_gone;
@@ -881,7 +880,7 @@ keyboard_focus_changed(struct wl_listener *listener, void *data)
 		wl_container_of(listener, self, keyboard_focus_listener);
 	struct weston_keyboard *keyboard = data;
 
-	if (keyboard->focus || self->dropping_focus || self->focus_lost_source)
+	if (keyboard->focus || self->focus_lost_source)
 		return;
 	self->focus_lost_source = g_idle_add(focus_lost_idle, self);
 }
@@ -1227,11 +1226,8 @@ polo_backend_seat_set_keyboard_focus(PoloBackendSeat *seat,
 
 	/* An open panel menu keeps the keyboard, or no key could close it. */
 	keyboard = weston_seat_get_keyboard(seat->seat);
-	if (keyboard && !polo_backend_seat_layer_popup_has_keyboard(seat)) {
-		seat->dropping_focus = TRUE;
+	if (keyboard && !polo_backend_seat_layer_popup_has_keyboard(seat))
 		weston_keyboard_set_focus(keyboard, NULL);
-		seat->dropping_focus = FALSE;
-	}
 }
 
 void
