@@ -135,6 +135,7 @@ namespace Polo.Shell {
                     entry.handle.set_output (null);
                     entry.closed = true;
                     entry.handle.close ();
+                    update_focus (entry); /* it no longer holds the keyboard */
                 }
             }
         }
@@ -497,10 +498,13 @@ namespace Polo.Shell {
                 return;
             }
             Entry[] panels = {};
+            /* With no window to go back to, the desktop gets the keyboard
+             * after the last panel. */
+            bool no_window = model.focused == null && !can_return_to (previous_focus);
             foreach (var entry in entries) {
                 var handle = entry.handle;
                 if (handle.mapped && handle.keyboard_interactivity == KBD_ON_DEMAND && handle.layer >= 1 &&
-                    handle.layer <= 2) {
+                    handle.layer <= 2 && !(no_window && handle.get_namespace () == "desktop")) {
                     panels += entry;
                 }
             }
@@ -525,7 +529,10 @@ namespace Polo.Shell {
         }
 
         public bool give_back_keyboard () {
-            if (focus_holder == null || !focus_holder.handle.mapped || locked ()) {
+            if (focus_holder == null) {
+                return focus_desktop ();
+            }
+            if (!focus_holder.handle.mapped || locked ()) {
                 return false;
             }
             desktop.set_keyboard_focus (focus_holder.view);
@@ -561,7 +568,13 @@ namespace Polo.Shell {
             } else if (just_mapped && handle.keyboard_interactivity == KBD_ON_DEMAND && handle.layer >= 2 &&
                        exclusive_view () == null && !locked ()) {
                 take_focus (entry);
+            } else if (just_mapped && handle.get_namespace () == "desktop") {
+                focus_desktop ();
             }
+        }
+
+        private bool can_return_to (Window? window) {
+            return window != null && model.is_managed (window) && model.is_showing (window);
         }
 
         private void hand_back_focus () {
@@ -583,12 +596,16 @@ namespace Polo.Shell {
             }
             var window = previous_focus;
             previous_focus = null;
-            if (window != null && model.is_managed (window) && model.is_showing (window)) {
+            if (can_return_to (window)) {
                 model.focus (window);
             } else {
                 model.focus_default ();
             }
-            desktop.restore_focus ();
+            /* Straight to the desktop: when it held the keyboard before,
+             * its client sees no leave and enter. */
+            if (!focus_desktop ()) {
+                desktop.restore_focus ();
+            }
         }
 
         private Entry? owner (Backend.View view) {
@@ -636,6 +653,49 @@ namespace Polo.Shell {
                 previous_holder = null;
                 previous_focus = null;
             }
+        }
+
+        /* The desktop surface on the output under the pointer, or else
+         * the first one. */
+        private Entry? desktop_entry () {
+            var output = model.output_at (model.pointer_x, model.pointer_y);
+            Entry? first = null;
+            foreach (var entry in entries) {
+                var handle = entry.handle;
+                if (handle.mapped && handle.keyboard_interactivity == KBD_ON_DEMAND &&
+                    handle.get_namespace () == "desktop") {
+                    if (entry.output == output) {
+                        return entry;
+                    }
+                    if (first == null) {
+                        first = entry;
+                    }
+                }
+            }
+            return first;
+        }
+
+        /*
+         * With no window left to focus Marco focuses the desktop window,
+         * which is the last one in its stack. Here the desktop is a layer
+         * surface: it gets the keyboard when the focus policy leaves no
+         * window focused and no layer surface holds the keyboard. In mouse
+         * focus mode Marco focuses nothing when the pointer chose the
+         * focus last (focus_default_window ()), so that case is left out.
+         * The backend asks through give_back_keyboard () once nothing has
+         * the keyboard. An open panel menu keeps it until it closes.
+         */
+        private bool focus_desktop () {
+            if (model.focused != null || focus_holder != null || locked () ||
+                (model.prefs.focus_mode == FocusMode.MOUSE && model.focus_policy.mouse_mode)) {
+                return false;
+            }
+            var entry = desktop_entry ();
+            if (entry == null) {
+                return false;
+            }
+            take_focus (entry);
+            return true;
         }
     }
 }

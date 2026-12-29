@@ -20,6 +20,7 @@
 #include <linux/input.h>
 
 #include "harness.h"
+#include "locker.h"
 
 #define LAYER_BOTTOM 1
 #define LAYER_TOP 2
@@ -593,6 +594,168 @@ test_on_demand_returns_to_previous_surface(struct harness *h)
 	harness_window_destroy(w);
 }
 
+/* Time for an idle in Polo to run when nothing is expected to happen. */
+static void
+settle(struct harness *h)
+{
+	for (int i = 0; i < 10; i++) {
+		usleep(10 * 1000);
+		harness_roundtrip(h);
+	}
+}
+
+static bool
+wait_keyboard(struct harness *h, struct wl_surface *surface)
+{
+	for (int i = 0; i < 200 && h->keyboard_focus != surface; i++) {
+		usleep(10 * 1000);
+		harness_roundtrip(h);
+	}
+	return h->keyboard_focus == surface;
+}
+
+static struct layer_surface *
+desktop_create(struct harness *h, struct wl_output *output)
+{
+	return layer_surface_create(
+		h, "desktop", LAYER_BOTTOM, output,
+		ANCHOR_TOP | ANCHOR_BOTTOM | ANCHOR_LEFT | ANCHOR_RIGHT, -1, -1,
+		-1, -1, -1, -1, KBD_ON_DEMAND, 0, 0);
+}
+
+/* When the last window closes or is minimised the desktop gets the keyboard, as
+ * Marco focuses the desktop window then, and a new window takes it. */
+static void
+test_desktop_without_window(struct harness *h)
+{
+	struct harness_window *w = harness_window_create(h, 300, 200, "last");
+	struct layer_surface *desk = desktop_create(h, NULL), *deaf;
+	int enters;
+
+	settle(h);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the desktop took the keyboard from the window on map");
+	harness_window_destroy(w);
+	CHECK(wait_keyboard(h, desk->surface),
+	      "the desktop did not get the keyboard when the last window "
+	      "closed");
+
+	/* A click that focuses nothing leaves the keyboard there. */
+	deaf = layer_surface_create(h, "panel-none", LAYER_TOP, NULL,
+				    ANCHOR_TOP | ANCHOR_LEFT, -1, -1, -1, -1,
+				    -1, -1, KBD_NONE, 200, 50);
+	enters = h->keyboard_enters;
+	harness_click(h, 100, 25);
+	settle(h);
+	CHECK(h->keyboard_focus == desk->surface &&
+		      h->keyboard_enters == enters,
+	      "a click on a panel without keyboard interactivity took the "
+	      "keyboard from the desktop");
+	layer_surface_destroy(deaf);
+
+	w = harness_window_create(h, 300, 200, "new");
+	CHECK(h->keyboard_focus == w->surface,
+	      "a new window did not take the keyboard from the desktop");
+	xdg_toplevel_set_minimized(w->xdg_toplevel);
+	wl_surface_commit(w->surface);
+	CHECK(wait_keyboard(h, desk->surface),
+	      "the desktop did not get the keyboard when the last window was "
+	      "minimised");
+	harness_window_destroy(w);
+	layer_surface_destroy(desk);
+}
+
+/* Ctrl+Alt+Tab reaches the panel from a desktop in the bottom layer, too,
+ * and comes back, both ways. */
+static void
+test_cycle_panels_without_window(struct harness *h)
+{
+	struct layer_surface *panel, *desk, *other;
+	struct harness_window *w;
+
+	panel = layer_surface_create(h, "panel", LAYER_TOP, NULL,
+				     ANCHOR_TOP | ANCHOR_LEFT | ANCHOR_RIGHT,
+				     30, -1, -1, -1, -1, -1, KBD_ON_DEMAND, 0,
+				     30);
+	desk = desktop_create(h, h->outputs[0]);
+	other = desktop_create(h, h->outputs[1]);
+	harness_click(h, 100, 300);
+	CHECK(wait_keyboard(h, desk->surface),
+	      "the desktop did not get the keyboard");
+	for (int i = 0; i < 4; i++) {
+		ctrl_alt_tab(h, i >= 2);
+		CHECK(wait_keyboard(h, (i % 2 ? desk : panel)->surface),
+		      "Ctrl+Alt+%sTab did not go to the %s",
+		      i >= 2 ? "Shift+" : "", i % 2 ? "desktop" : "panel");
+	}
+
+	/* The same when the window to go back to has closed meanwhile. */
+	w = harness_window_create(h, 300, 200, "closed");
+	ctrl_alt_tab(h, false);
+	CHECK(wait_keyboard(h, panel->surface),
+	      "Ctrl+Alt+Tab did not go from the window to the panel");
+	harness_window_destroy(w);
+	for (int i = 0; i < 2; i++) {
+		ctrl_alt_tab(h, false);
+		CHECK(wait_keyboard(h, (i ? panel : desk)->surface),
+		      "after the window closed Ctrl+Alt+Tab did not go to the "
+		      "%s",
+		      i ? "panel" : "desktop");
+	}
+	layer_surface_destroy(other);
+	layer_surface_destroy(desk);
+	layer_surface_destroy(panel);
+}
+
+/* In mouse focus mode nothing is focused when the pointer chose the focus
+ * last, as with Marco. */
+static void
+test_desktop_mouse_mode(struct harness *h)
+{
+	struct layer_surface *desk = desktop_create(h, NULL);
+	struct harness_window *w;
+	const struct harness_window_info *info;
+
+	harness_set_setting(h, "org.mate.Marco.general", "focus-mode",
+			    "'mouse'");
+	w = harness_window_create(h, 300, 200, "mouse");
+	info = harness_window_info(w);
+	harness_move_pointer(h, info->x + info->width / 2,
+			     info->y + info->height / 2);
+	harness_roundtrip(h);
+	CHECK(h->keyboard_focus == w->surface,
+	      "the window under the pointer is not focused");
+	harness_window_destroy(w);
+	settle(h);
+	CHECK(h->keyboard_focus == NULL,
+	      "the desktop got the keyboard in mouse focus mode");
+	harness_set_setting(h, "org.mate.Marco.general", "focus-mode",
+			    "'click'");
+	layer_surface_destroy(desk);
+}
+
+/* With one desktop per output the one under the pointer gets the keyboard. */
+static void
+test_desktop_per_output(struct harness *h)
+{
+	struct layer_surface *one = desktop_create(h, h->outputs[0]);
+	struct layer_surface *two = desktop_create(h, h->outputs[1]);
+	struct layer_surface *want[] = { two, one };
+
+	for (int i = 0; i < 2; i++) {
+		struct harness_window *w =
+			harness_window_create(h, 300, 200, "last");
+
+		harness_move_pointer(h, i ? 20 : HARNESS_OUTPUT_WIDTH + 20, 20);
+		harness_window_destroy(w);
+		CHECK(wait_keyboard(h, want[i]->surface),
+		      "the desktop on the pointer's output did not get the "
+		      "keyboard");
+	}
+	layer_surface_destroy(two);
+	layer_surface_destroy(one);
+}
+
 static void
 test_keyboard_modes(struct harness *h)
 {
@@ -745,9 +908,14 @@ popup_popup_configure(void *data, struct xdg_popup *xdg_popup, int32_t x,
 	p->configure_y = y;
 }
 
+static void
+popup_popup_done(void *data, struct xdg_popup *xdg_popup)
+{
+}
+
 static const struct xdg_popup_listener popup_popup_listener = {
 	popup_popup_configure,
-	NULL, /* popup_done */
+	popup_popup_done,
 	NULL, /* repositioned (v3) */
 };
 
@@ -937,7 +1105,7 @@ test_popup_grab_new_window(struct harness *h)
 }
 
 /* When the last window closes while a panel menu is open the menu keeps the
- * keyboard, or no key could close it. */
+ * keyboard, or no key could close it. The desktop gets it afterwards. */
 static void
 test_popup_grab_last_window(struct harness *h)
 {
@@ -945,6 +1113,7 @@ test_popup_grab_last_window(struct harness *h)
 	struct layer_surface *panel = layer_surface_create(
 		h, "grab-panel", LAYER_TOP, NULL, ANCHOR_TOP | ANCHOR_LEFT, -1,
 		-1, -1, -1, -1, -1, KBD_NONE, 200, 50);
+	struct layer_surface *desk = desktop_create(h, NULL);
 	struct popup *menu;
 
 	harness_move_pointer_absolute(h, 20, 20);
@@ -957,7 +1126,7 @@ test_popup_grab_last_window(struct harness *h)
 	      "the menu does not have the keyboard");
 
 	harness_window_destroy(w);
-	harness_roundtrip(h);
+	settle(h);
 	h->last_key_surface = NULL;
 	harness_key(h, KEY_A, true);
 	harness_key(h, KEY_A, false);
@@ -965,7 +1134,31 @@ test_popup_grab_last_window(struct harness *h)
 	CHECK(h->last_key_surface == menu->surface,
 	      "a key did not reach the menu after the last window closed");
 	popup_destroy(menu);
+	CHECK(wait_keyboard(h, desk->surface),
+	      "the desktop did not get the keyboard when the menu closed");
+	layer_surface_destroy(desk);
 	layer_surface_destroy(panel);
+}
+
+/* When the last window closes while the session is locked the desktop gets the
+ * keyboard at the unlock and not before. */
+static void
+test_desktop_and_lock(struct harness *h)
+{
+	struct layer_surface *desk = desktop_create(h, NULL);
+	struct harness_window *w = harness_window_create(h, 300, 200, "last");
+	struct locker *l = locker_new(h);
+
+	locker_lock(l);
+	CHECK(wait_locked(h, l), "no locked event with a window");
+	harness_window_destroy(w);
+	settle(h);
+	CHECK(h->keyboard_focus == NULL,
+	      "the desktop got the keyboard while locked");
+	unlock(h, l);
+	CHECK(wait_keyboard(h, desk->surface),
+	      "the desktop did not get the keyboard at the unlock");
+	layer_surface_destroy(desk);
 }
 
 static void
@@ -1039,9 +1232,14 @@ test_popup_role_destroyed_first(struct harness *h)
 static void
 test_output_loss(struct harness *h)
 {
-	struct layer_surface *s;
+	struct layer_surface *s, *desk, *lost;
 
 	CHECK(h->n_outputs == 2, "expected two outputs, got %d", h->n_outputs);
+	desk = desktop_create(h, h->outputs[0]);
+	lost = desktop_create(h, h->outputs[1]);
+	harness_click(h, HARNESS_OUTPUT_WIDTH + 300, 300);
+	CHECK(h->keyboard_focus == lost->surface,
+	      "a click did not give the desktop the keyboard");
 	s = layer_surface_create(h, "output-two", LAYER_TOP, h->outputs[1],
 				 ANCHOR_TOP | ANCHOR_LEFT, -1, -1, -1, -1, -1,
 				 -1, KBD_NONE, 200, 50);
@@ -1054,6 +1252,10 @@ test_output_loss(struct harness *h)
 	for (int i = 0; i < 20 && !s->closed; i++)
 		harness_roundtrip(h);
 	CHECK(s->closed, "surface did not receive closed on output removal");
+	CHECK(wait_keyboard(h, desk->surface),
+	      "the other desktop did not get the keyboard on output removal");
+	layer_surface_destroy(lost);
+	layer_surface_destroy(desk);
 
 	zwlr_layer_surface_v1_destroy(s->layer_surface);
 	wl_surface_destroy(s->surface);
@@ -1329,6 +1531,10 @@ main(int argc, char **argv)
 	test_keyboard_modes(h);
 	test_on_demand_returns_to_previous_surface(h);
 	test_cycle_panels(h);
+	test_desktop_without_window(h);
+	test_cycle_panels_without_window(h);
+	test_desktop_mouse_mode(h);
+	test_desktop_per_output(h);
 	test_vt_switch(h);
 	test_popups(h);
 	test_popup_role_destroyed_first(h);
@@ -1340,6 +1546,11 @@ main(int argc, char **argv)
 
 	status = harness_stop(h);
 	CHECK(status == 0, "polo exited with %d on SIGTERM", status);
+
+	unsetenv("POLO_TEST_TWO_OUTPUTS");
+	h = harness_start(argc, argv);
+	test_desktop_and_lock(h);
+	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
 	printf("ok\n");
 	return 0;
 }

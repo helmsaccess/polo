@@ -23,6 +23,7 @@
 #include "harness.h"
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "weston-output-capture-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 static struct weston_capture_v1 *capture;
 static int cap_width, cap_height, cap_done;
@@ -2389,6 +2390,63 @@ escape_hatch(struct harness *h)
 	pause_ms(h, 200);
 }
 
+static void
+desktop_configure(void *data, struct zwlr_layer_surface_v1 *layer_surface,
+		  uint32_t serial, uint32_t width, uint32_t height)
+{
+	zwlr_layer_surface_v1_ack_configure(layer_surface, serial);
+	wl_surface_commit(data);
+}
+
+static const struct zwlr_layer_surface_v1_listener desktop_listener = {
+	desktop_configure,
+	NULL, /* closed */
+};
+
+/* The desktop does not get the keyboard when the client of an X window like a
+ * screen saver's ends its grab, but when that window goes. */
+static void
+test_desktop_after_grab(struct harness *h, int display, const char *program,
+			const char *xauth)
+{
+	struct wl_surface *desktop =
+		wl_compositor_create_surface(h->compositor);
+	struct wl_buffer *buffer = harness_buffer_create(h->shm, 1024, 768);
+	struct zwlr_layer_surface_v1 *layer =
+		zwlr_layer_shell_v1_get_layer_surface(
+			h->layer_shell, desktop, NULL,
+			ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "desktop");
+	pid_t client;
+
+	zwlr_layer_surface_v1_add_listener(layer, &desktop_listener, desktop);
+	zwlr_layer_surface_v1_set_size(layer, 1024, 768);
+	zwlr_layer_surface_v1_set_keyboard_interactivity(layer, 2);
+	wl_surface_commit(desktop);
+	harness_roundtrip(h);
+	wl_surface_attach(desktop, buffer, 0, 0);
+	wl_surface_commit(desktop);
+	CHECK(wait_keyboard(h, desktop),
+	      "the desktop did not get the keyboard");
+
+	start_log();
+	client = start_x_client(display, program, true, xauth);
+	wait_for_line(h, "grabbed");
+	for (int i = 0; i < 20 && keys_after_pressing(h) == 0; i++)
+		;
+	harness_key(h, KEY_F1, true);
+	harness_key(h, KEY_F1, false);
+	wait_for_line(h, "ungrabbed");
+	pause_ms(h, 200);
+	CHECK(!h->keyboard_focus,
+	      "the desktop got the keyboard when the X client ended its grab");
+	stop_client(client);
+	CHECK(wait_keyboard(h, desktop),
+	      "the desktop did not get the keyboard after the X window");
+	zwlr_layer_surface_v1_destroy(layer);
+	wl_surface_destroy(desktop);
+	wl_buffer_destroy(buffer);
+}
+
 /* KEY_F1 is X keycode 67. */
 static struct zwp_primary_selection_device_manager_v1 *primary_manager;
 static struct zwp_primary_selection_offer_v1 *primary_offer;
@@ -2920,9 +2978,10 @@ test_keyboard_grab(int argc, char **argv)
 			stop_client(client);
 		harness_window_destroy(second);
 	}
+	harness_window_destroy(native);
+	test_desktop_after_grab(h, display, argv[2], xauth);
 	unsetenv("X_TEST_COVER");
 	unsetenv("X_TEST_OVERRIDE");
-	harness_window_destroy(native);
 
 	unsetenv("X_TEST_GRAB_ON_KEY");
 	weston_capture_v1_destroy(capture);
