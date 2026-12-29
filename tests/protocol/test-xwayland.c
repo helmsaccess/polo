@@ -1335,6 +1335,14 @@ start_focus_model(struct harness *h, int display, const char *client,
 	return pid;
 }
 
+static bool
+wait_keyboard(struct harness *h, struct wl_surface *surface)
+{
+	for (int i = 0; i < 250 && h->keyboard_focus != surface; i++)
+		pause_ms(h, 20);
+	return h->keyboard_focus == surface;
+}
+
 static int
 keys_after_pressing(struct harness *h)
 {
@@ -2865,6 +2873,56 @@ test_keyboard_grab(int argc, char **argv)
 	CHECK(x_maximized_by_alt_f10(h),
 	      "a grab with no recent user action stopped the shortcuts");
 	stop_client(client);
+
+	/* A window opens while an X window like a screen saver's covers the
+	 * output and holds the keyboard. When that ends the new window gets
+	 * the keyboard, not the one that had it before. When only the client's
+	 * grab ends, the X window keeps it. */
+	static const char *const ends[] = {
+		"the escape hatch", "the client's death",
+		"the client's death after its ungrab"
+	};
+
+	native = harness_window_create(h, 900, 700, "native");
+	setenv("X_TEST_COVER", "1024x768", 1);
+	setenv("X_TEST_OVERRIDE", "1", 1);
+	for (int i = 0; i < 3; i++) {
+		struct harness_window *second;
+		int keys = 0;
+
+		start_log();
+		client = start_x_client(display, argv[2], true, xauth);
+		wait_for_line(h, "grabbed");
+		for (int j = 0; j < 20 && keys == 0; j++)
+			keys = keys_after_pressing(h);
+		second = harness_window_open(h, 300, 200, "second");
+		CHECK(harness_window_info(second)->focused,
+		      "the second window is not focused");
+		CHECK(keys_after_pressing(h) > keys,
+		      "the covering X window has no keyboard");
+		if (i == 2) {
+			harness_key(h, KEY_F1, true);
+			harness_key(h, KEY_F1, false);
+			wait_for_line(h, "ungrabbed");
+			pause_ms(h, 200);
+			CHECK(!h->keyboard_focus,
+			      "the X window lost the keyboard when its client "
+			      "ended its grab");
+		}
+		if (i == 0)
+			escape_hatch(h);
+		else
+			stop_client(client);
+		CHECK(wait_keyboard(h, second->surface),
+		      "%s did not give the second window the keyboard",
+		      ends[i]);
+		if (i == 0)
+			stop_client(client);
+		harness_window_destroy(second);
+	}
+	unsetenv("X_TEST_COVER");
+	unsetenv("X_TEST_OVERRIDE");
+	harness_window_destroy(native);
 
 	unsetenv("X_TEST_GRAB_ON_KEY");
 	weston_capture_v1_destroy(capture);

@@ -65,8 +65,6 @@ struct _PoloBackendSeat {
 	struct wl_listener x_grab_surface_destroy;
 	struct wl_listener x_grab_surface_commit;
 	gboolean x_grab_covering;
-	struct weston_surface *x_saved_focus;
-	struct wl_listener x_saved_focus_destroy;
 	struct polo_primary *primary;
 	struct polo_text_seat *text;
 	struct polo_shortcuts *shortcuts;
@@ -528,25 +526,6 @@ surface_covers_output(PoloBackendServer *server, struct weston_surface *surface)
 }
 
 static void
-x_saved_focus_destroyed(struct wl_listener *listener, void *data)
-{
-	PoloBackendSeat *self =
-		wl_container_of(listener, self, x_saved_focus_destroy);
-
-	wl_list_remove(&self->x_saved_focus_destroy.link);
-	self->x_saved_focus = NULL;
-}
-
-static void
-x_forget_saved_focus(PoloBackendSeat *self)
-{
-	if (!self->x_saved_focus)
-		return;
-	wl_list_remove(&self->x_saved_focus_destroy.link);
-	self->x_saved_focus = NULL;
-}
-
-static void
 x_forget_grab_surface(PoloBackendSeat *self)
 {
 	if (!self->x_grab_surface)
@@ -566,17 +545,11 @@ x_grant_covering(PoloBackendSeat *self, struct wl_resource *grab)
 	struct weston_keyboard *keyboard = weston_seat_get_keyboard(self->seat);
 	struct weston_surface *surface = self->x_grab_surface;
 
-	x_forget_grab_surface(self);
 	self->x_pending_grab = NULL;
 	if (!keyboard || !surface ||
-	    !polo_backend_session_lock_allows_focus(self->server, surface))
+	    !polo_backend_session_lock_allows_focus(self->server, surface)) {
+		x_forget_grab_surface(self);
 		return;
-	x_forget_saved_focus(self);
-	if (keyboard->focus && keyboard->focus != surface) {
-		self->x_saved_focus = keyboard->focus;
-		self->x_saved_focus_destroy.notify = x_saved_focus_destroyed;
-		wl_signal_add(&self->x_saved_focus->destroy_signal,
-			      &self->x_saved_focus_destroy);
 	}
 	if (self->x_keyboard_grab && self->x_keyboard_grab != grab)
 		wl_resource_set_user_data(self->x_keyboard_grab, NULL);
@@ -607,19 +580,34 @@ x_grab_surface_destroyed(struct wl_listener *listener, void *data)
 	self->x_pending_grab = NULL;
 }
 
+void
+polo_backend_seat_refocus(PoloBackendSeat *self)
+{
+	struct weston_keyboard *keyboard = weston_seat_get_keyboard(self->seat);
+
+	if (!keyboard || polo_backend_session_lock_active(self->server))
+		return;
+	if (self->x_grab_covering && self->x_grab_surface &&
+	    weston_surface_is_mapped(self->x_grab_surface))
+		weston_keyboard_set_focus(keyboard, self->x_grab_surface);
+	else
+		g_signal_emit(self, signals[SIGNAL_KEYBOARD_FOCUS_LOST], 0);
+}
+
+/* When the client ends its grab its window keeps the keyboard while it is
+ * there: mate-screensaver ends its grab and takes a new one when its password
+ * dialog opens or closes. */
 static void
-x_end_covering(PoloBackendSeat *self)
+x_end_covering(PoloBackendSeat *self, gboolean by_client)
 {
 	struct weston_keyboard *keyboard = weston_seat_get_keyboard(self->seat);
 
 	self->x_grab_covering = FALSE;
-	if (keyboard && self->x_saved_focus &&
-	    weston_surface_is_mapped(self->x_saved_focus) &&
-	    (!keyboard->focus || keyboard_focus_is_xserver(self, keyboard)) &&
-	    polo_backend_session_lock_allows_focus(self->server,
-						   self->x_saved_focus))
-		weston_keyboard_set_focus(keyboard, self->x_saved_focus);
-	x_forget_saved_focus(self);
+	x_forget_grab_surface(self);
+	if (keyboard &&
+	    (!keyboard->focus ||
+	     (!by_client && keyboard_focus_is_xserver(self, keyboard))))
+		polo_backend_seat_refocus(self);
 }
 
 static gboolean
@@ -635,7 +623,7 @@ x_keyboard_grab_takes_key(PoloBackendSeat *self,
 	wl_resource_set_user_data(self->x_keyboard_grab, NULL);
 	self->x_keyboard_grab = NULL;
 	if (self->x_grab_covering)
-		x_end_covering(self);
+		x_end_covering(self, FALSE);
 	weston_log("X keyboard grab ended\n");
 	return FALSE;
 }
@@ -698,7 +686,7 @@ polo_backend_seat_end_x_keyboard_grab(PoloBackendSeat *seat,
 	if (seat->x_keyboard_grab == grab) {
 		seat->x_keyboard_grab = NULL;
 		if (seat->x_grab_covering)
-			x_end_covering(seat);
+			x_end_covering(seat, TRUE);
 		weston_log("X keyboard grab ended by its client\n");
 	}
 }
@@ -1438,7 +1426,6 @@ polo_backend_seat_dispose(GObject *object)
 		self->x_pending_grab = NULL;
 	}
 	x_forget_grab_surface(self);
-	x_forget_saved_focus(self);
 	self->x_grab_covering = FALSE;
 	polo_backend_seat_set_button_filter(self, NULL, NULL, NULL);
 	polo_backend_seat_set_key_filter(self, NULL, NULL, NULL);

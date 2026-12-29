@@ -737,7 +737,8 @@ namespace Polo {
             public signal void group_changed (uint group);
             public signal void numlock_changed (bool locked);
             public signal void modifiers_changed (Modifiers modifiers);
-            /* The keyboard focus went to nothing without Polo asking. */
+            /* The keyboard focus went to nothing without Polo asking, or a
+             * session lock or an X keyboard grab that held it ended. */
             public signal void keyboard_focus_lost ();
             /* The pointer focus moved, also without motion, as when a surface
              * under it went away. */

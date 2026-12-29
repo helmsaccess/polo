@@ -20,7 +20,8 @@
  * before mapping it and marks the position as the user's, as Xt does.
  * X_TEST_GRAB_ON_KEY names a keycode: that key takes an active keyboard grab,
  * after X_TEST_GRAB_DELAY seconds, and logs "grabbed"; the next press of it
- * ungrabs.
+ * ungrabs and logs "ungrabbed". X_TEST_COVER="WxH" gives the window that size at 0,0 and grabs the
+ * keyboard once it is mapped, as a screen saver does.
  */
 
 #include <stdio.h>
@@ -103,6 +104,20 @@ set_motif(xcb_window_t window, const char *spec)
 			    32, 5, hints);
 }
 
+static bool
+grab_keyboard(xcb_window_t window)
+{
+	xcb_grab_keyboard_reply_t *reply = xcb_grab_keyboard_reply(
+		conn,
+		xcb_grab_keyboard(conn, 1, window, XCB_CURRENT_TIME,
+				  XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC),
+		NULL);
+	bool success = reply && reply->status == XCB_GRAB_STATUS_SUCCESS;
+
+	free(reply);
+	return success;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -141,6 +156,7 @@ main(int argc, char **argv)
 	xcb_atom_t protocols[3];
 	xcb_atom_t type;
 	xcb_generic_event_t *event;
+	bool grabbed = false;
 
 	if (argc < 2)
 		return 2;
@@ -234,6 +250,16 @@ main(int argc, char **argv)
 				    atom("_NET_WM_PID"), XCB_ATOM_CARDINAL, 32, 1,
 				    &pid);
 	}
+	if (getenv("X_TEST_COVER")) {
+		uint32_t size[4] = { 0 };
+
+		sscanf(getenv("X_TEST_COVER"), "%ux%u", &size[2], &size[3]);
+		xcb_configure_window(conn, window,
+				     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+					     XCB_CONFIG_WINDOW_WIDTH |
+					     XCB_CONFIG_WINDOW_HEIGHT,
+				     size);
+	}
 	gc = xcb_generate_id(conn);
 	xcb_create_gc(conn, gc, window, XCB_GC_FOREGROUND,
 		      (uint32_t[]){ screen->white_pixel });
@@ -319,6 +345,10 @@ main(int argc, char **argv)
 				    XCB_ATOM_CARDINAL, 32, 4, layout);
 	}
 	fprintf(out, "mapped\n");
+	if (getenv("X_TEST_COVER")) {
+		grabbed = grab_keyboard(window);
+		fprintf(out, grabbed ? "grabbed\n" : "grab refused\n");
+	}
 	fflush(out);
 
 	while ((event = xcb_wait_for_event(conn))) {
@@ -369,23 +399,15 @@ main(int argc, char **argv)
 			if (getenv("X_TEST_GRAB_ON_KEY") &&
 			    ((xcb_key_press_event_t *)event)->detail ==
 				    atoi(getenv("X_TEST_GRAB_ON_KEY"))) {
-				static bool grabbed;
-
 				if (grabbed) {
 					xcb_ungrab_keyboard(conn,
 							    XCB_CURRENT_TIME);
+					fprintf(out, "ungrabbed\n");
 				} else {
 					if (getenv("X_TEST_GRAB_DELAY"))
 						sleep(atoi(getenv(
 							"X_TEST_GRAB_DELAY")));
-					free(xcb_grab_keyboard_reply(
-						conn,
-						xcb_grab_keyboard(
-							conn, 1, window,
-							XCB_CURRENT_TIME,
-							XCB_GRAB_MODE_ASYNC,
-							XCB_GRAB_MODE_ASYNC),
-						NULL));
+					grab_keyboard(window);
 					fprintf(out, "grabbed\n");
 				}
 				grabbed = !grabbed;

@@ -167,6 +167,22 @@ main(int argc, char **argv)
 	CHECK(wait_locked(h, z), "no locked event for cleanup");
 	unlock(h, z);
 
+	/* A window that opens while locked gets the keyboard at the unlock. */
+	struct harness_window *second;
+	struct locker *s = locker_new(h);
+
+	locker_lock(s);
+	CHECK(wait_locked(h, s), "no locked event before the second window");
+	second = harness_window_open(h, 200, 150, "opened while locked");
+	CHECK(harness_window_info(second)->focused,
+	      "the second window is not focused");
+	unlock(h, s);
+	for (int i = 0; i < 100 && h->keyboard_focus != second->surface; i++)
+		pump(h, NULL);
+	CHECK(key_reaches(h, second->surface),
+	      "a key did not reach the window opened while locked");
+	harness_window_destroy(second);
+
 	harness_window_destroy(w);
 	CHECK(harness_stop(h) == 0, "polo did not stop cleanly");
 	return 0;
