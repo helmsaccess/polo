@@ -936,6 +936,38 @@ test_popup_grab_new_window(struct harness *h)
 	}
 }
 
+/* When the last window closes while a panel menu is open the menu keeps the
+ * keyboard, or no key could close it. */
+static void
+test_popup_grab_last_window(struct harness *h)
+{
+	struct harness_window *w = harness_window_create(h, 300, 200, "last");
+	struct layer_surface *panel = layer_surface_create(
+		h, "grab-panel", LAYER_TOP, NULL, ANCHOR_TOP | ANCHOR_LEFT, -1,
+		-1, -1, -1, -1, -1, KBD_NONE, 200, 50);
+	struct popup *menu;
+
+	harness_move_pointer_absolute(h, 20, 20);
+	harness_button(h, BTN_LEFT, true);
+	menu = popup_create_grabbed(h, panel, 10, 40, 120, 60,
+				    h->last_button_serial);
+	harness_button(h, BTN_LEFT, false);
+	harness_roundtrip(h);
+	CHECK(h->keyboard_focus == menu->surface,
+	      "the menu does not have the keyboard");
+
+	harness_window_destroy(w);
+	harness_roundtrip(h);
+	h->last_key_surface = NULL;
+	harness_key(h, KEY_A, true);
+	harness_key(h, KEY_A, false);
+	harness_roundtrip(h);
+	CHECK(h->last_key_surface == menu->surface,
+	      "a key did not reach the menu after the last window closed");
+	popup_destroy(menu);
+	layer_surface_destroy(panel);
+}
+
 static void
 test_popups(struct harness *h)
 {
@@ -1301,6 +1333,7 @@ main(int argc, char **argv)
 	test_popups(h);
 	test_popup_role_destroyed_first(h);
 	test_popup_grab_new_window(h);
+	test_popup_grab_last_window(h);
 	test_on_demand_release(h);
 	test_errors(h);
 	test_output_loss(h);

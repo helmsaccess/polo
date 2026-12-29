@@ -1191,6 +1191,27 @@ polo_backend_seat_get_modifiers(PoloBackendSeat *seat)
 			  : 0;
 }
 
+/* The menu of a panel, say. Its topmost popup has no xdg parent. */
+static gboolean
+polo_backend_seat_layer_popup_has_keyboard(PoloBackendSeat *seat)
+{
+	struct weston_keyboard *keyboard;
+	struct weston_desktop_surface *popup, *parent;
+	struct weston_surface *surface;
+
+	keyboard = seat->seat ? weston_seat_get_keyboard(seat->seat) : NULL;
+	if (!keyboard || !keyboard->focus ||
+	    keyboard->grab == &keyboard->default_grab)
+		return FALSE;
+	popup = weston_surface_get_desktop_surface(keyboard->focus);
+	if (!popup)
+		return FALSE;
+	while ((parent = weston_desktop_surface_get_parent(popup)))
+		popup = parent;
+	surface = weston_desktop_surface_get_surface(popup);
+	return g_strcmp0(weston_surface_get_role(surface), "xdg_popup") == 0;
+}
+
 void
 polo_backend_seat_set_keyboard_focus(PoloBackendSeat *seat,
 				     PoloBackendView *view)
@@ -1216,8 +1237,9 @@ polo_backend_seat_set_keyboard_focus(PoloBackendSeat *seat,
 		return;
 	}
 
+	/* An open panel menu keeps the keyboard, or no key could close it. */
 	keyboard = weston_seat_get_keyboard(seat->seat);
-	if (keyboard) {
+	if (keyboard && !polo_backend_seat_layer_popup_has_keyboard(seat)) {
 		seat->dropping_focus = TRUE;
 		weston_keyboard_set_focus(keyboard, NULL);
 		seat->dropping_focus = FALSE;
